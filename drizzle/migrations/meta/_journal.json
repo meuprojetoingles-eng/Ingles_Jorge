@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797385614154,
+      "tag": "0000_create_practice_sessions_and_vault",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797385735350,
+      "tag": "0001_progress_stats_function",
+      "breakpoints": true
+    }
+  ]
+}
