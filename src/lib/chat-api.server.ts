@@ -3,26 +3,27 @@ import {
   geminiGenerateContent,
   getGeminiApiKey,
   type GeminiContent,
-} from "../src/lib/gemini.server";
+} from "./gemini.server";
 import {
   normalizeSamContext,
   samConversationSystemInstruction,
   samOpeningUserMessage,
-} from "../src/lib/sam-prompts";
+} from "./sam-prompts";
 
-export default async function handler(req: { method?: string; body?: unknown }, res: { status: (code: number) => { json: (body: unknown) => void } }) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed" });
+/** POST /api/chat — Sam replies for the free voice path (Web Speech + Gemini). */
+export async function handleChatRequest(request: Request): Promise<Response> {
+  if (request.method !== "POST") {
+    return Response.json({ error: "Method not allowed" }, { status: 405 });
   }
 
   try {
     getGeminiApiKey();
   } catch {
-    return res.status(500).json({ error: "GEMINI_API_KEY ausente no servidor" });
+    return Response.json({ error: "GEMINI_API_KEY ausente no servidor" }, { status: 500 });
   }
 
   try {
-    const body = (req.body ?? {}) as {
+    const body = (await request.json()) as {
       messages?: Array<{ role: string; text: string }>;
       topic?: string;
       difficulty?: string;
@@ -48,14 +49,17 @@ export default async function handler(req: { method?: string; body?: unknown }, 
       },
     });
 
-    return res.status(200).json({
+    return Response.json({
       reply: reply || "Sorry, I didn't catch that. Could you say it again?",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Chat request failed";
     const status = message.includes("GEMINI_API_KEY") ? 500 : 502;
-    return res.status(status).json({
-      error: message.includes("API Gemini") ? message : formatGeminiApiError(502, message),
-    });
+    return Response.json(
+      {
+        error: message.includes("API Gemini") ? message : formatGeminiApiError(502, message),
+      },
+      { status },
+    );
   }
 }

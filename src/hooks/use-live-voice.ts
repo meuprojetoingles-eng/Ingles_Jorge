@@ -269,9 +269,17 @@ function createFreeVoice(options: FreeVoiceOptions) {
         body: JSON.stringify({ messages: history, topic, difficulty, register }),
       });
 
-      const data = await response.json();
+      const raw = await response.text();
+      let data: { reply?: string; error?: string };
+      try {
+        data = JSON.parse(raw) as { reply?: string; error?: string };
+      } catch {
+        throw new Error(
+          raw.trim().slice(0, 240) || `Falha ao contactar o servidor de voz (${response.status}).`,
+        );
+      }
       if (!response.ok) {
-        throw new Error(data?.error || "Failed to reach AI service");
+        throw new Error(data.error || "Failed to reach AI service");
       }
 
       const reply: string = data.reply;
