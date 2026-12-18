@@ -1,4 +1,11 @@
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-2.0-flash-lite";
+
+/** Tried in order when the configured model is missing or blocked for the API key. */
+export const GEMINI_MODEL_FALLBACKS = [
+  "gemini-2.0-flash-lite",
+  "gemini-1.5-flash-lite",
+  "gemini-2.0-flash",
+] as const;
 
 export type GeminiContent = {
   role: "user" | "model";
@@ -49,7 +56,7 @@ export function formatGeminiApiError(status: number, body: string): string {
   ) {
     return (
       "Modelo Gemini indisponível ou não encontrado. Na Vercel, defina GEMINI_MODEL " +
-      `(por exemplo gemini-2.0-flash-lite ou gemini-2.5-flash) e faça redeploy. Detalhe: ${detail}`
+      `(por exemplo gemini-2.0-flash-lite ou gemini-1.5-flash-lite) e faça redeploy. Detalhe: ${detail}`
     );
   }
   if (status === 401 || status === 403 || lower.includes("api key") || lower.includes("permission")) {
@@ -62,6 +69,18 @@ export function formatGeminiApiError(status: number, body: string): string {
     return `Serviço Gemini temporariamente indisponível (${status}). Tente novamente em instantes. Detalhe: ${detail}`;
   }
   return `Erro na API Gemini (${status}): ${detail}`;
+}
+
+function isModelUnavailableError(error: unknown): boolean {
+  if (!(error instanceof GeminiApiError)) return false;
+  const message = error.message.toLowerCase();
+  return (
+    message.includes("não encontrado") ||
+    message.includes("not found") ||
+    message.includes("not available") ||
+    message.includes("not supported") ||
+    message.includes("no longer available")
+  );
 }
 
 function clientStatus(upstream: number): number {
@@ -117,8 +136,8 @@ async function callGemini(
 
 export async function geminiGenerateContent(options: GenerateOptions): Promise<{ text: string; raw: unknown }> {
   const apiKey = getGeminiApiKey();
-  const primary = options.model ?? getGeminiModel();
-  const fallback = "gemini-2.5-flash";
+  const configured = options.model ?? getGeminiModel();
+  const models = [configured, ...GEMINI_MODEL_FALLBACKS].filter((model, index, list) => list.indexOf(model) === index);
 
   const payload: Record<string, unknown> = {
     contents: options.contents,
@@ -128,18 +147,14 @@ export async function geminiGenerateContent(options: GenerateOptions): Promise<{
     payload.system_instruction = { parts: [{ text: options.systemInstruction }] };
   }
 
-  try {
-    return await callGemini(primary, apiKey, payload);
-  } catch (error) {
-    if (primary === fallback) throw error;
-    const message = error instanceof Error ? error.message.toLowerCase() : "";
-    const retry =
-      error instanceof GeminiApiError &&
-      (message.includes("não encontrado") ||
-        message.includes("not found") ||
-        message.includes("not available") ||
-        message.includes("not supported"));
-    if (!retry) throw error;
-    return callGemini(fallback, apiKey, payload);
+  let lastError: unknown;
+  for (const model of models) {
+    try {
+      return await callGemini(model, apiKey, payload);
+    } catch (error) {
+      lastError = error;
+      if (!isModelUnavailableError(error)) throw error;
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error("Gemini model unavailable");
 }
