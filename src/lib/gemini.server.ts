@@ -1,4 +1,4 @@
-const DEFAULT_MODEL = "gemini-2.0-flash-lite";
+const DEFAULT_MODEL = "gemini-2.5-flash";
 
 export type GeminiContent = {
   role: "user" | "model";
@@ -19,6 +19,16 @@ export function getGeminiModel(): string {
 /** Post-call scorecard — falls back to {@link getGeminiModel}. */
 export function getGeminiScorecardModel(): string {
   return process.env.GEMINI_SCORECARD_MODEL?.trim() || getGeminiModel();
+}
+
+export class GeminiApiError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus: number,
+  ) {
+    super(message);
+    this.name = "GeminiApiError";
+  }
 }
 
 export function formatGeminiApiError(status: number, body: string): string {
@@ -49,9 +59,16 @@ export function formatGeminiApiError(status: number, body: string): string {
     return "Limite de uso da API Gemini atingido. Aguarde alguns minutos e tente de novo.";
   }
   if (status >= 500) {
-    return `Serviço Gemini temporariamente indisponível (${status}). Tente novamente em instantes.`;
+    return `Serviço Gemini temporariamente indisponível (${status}). Tente novamente em instantes. Detalhe: ${detail}`;
   }
   return `Erro na API Gemini (${status}): ${detail}`;
+}
+
+function clientStatus(upstream: number): number {
+  if (upstream === 429) return 429;
+  if (upstream >= 400 && upstream < 500) return 502;
+  if (upstream >= 500) return 502;
+  return 502;
 }
 
 type GenerateOptions = {
@@ -61,28 +78,34 @@ type GenerateOptions = {
   generationConfig?: Record<string, unknown>;
 };
 
-export async function geminiGenerateContent(options: GenerateOptions): Promise<{ text: string; raw: unknown }> {
-  const apiKey = getGeminiApiKey();
-  const model = options.model ?? getGeminiModel();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
+async function callGemini(
+  model: string,
+  apiKey: string,
+  payload: Record<string, unknown>,
+): Promise<{ text: string; raw: unknown }> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-  const body: Record<string, unknown> = {
-    contents: options.contents,
-    generationConfig: options.generationConfig ?? { temperature: 0.7 },
-  };
-  if (options.systemInstruction) {
-    body.system_instruction = { parts: [{ text: options.systemInstruction }] };
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "falha de rede";
+    throw new GeminiApiError(
+      `Não foi possível contactar a API Gemini. Verifique GEMINI_API_KEY e a rede do servidor. Detalhe: ${detail}`,
+      502,
+    );
   }
-
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(formatGeminiApiError(response.status, errText));
+    throw new GeminiApiError(formatGeminiApiError(response.status, errText), clientStatus(response.status));
   }
 
   const data = (await response.json()) as {
@@ -90,4 +113,33 @@ export async function geminiGenerateContent(options: GenerateOptions): Promise<{
   };
   const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim() ?? "";
   return { text, raw: data };
+}
+
+export async function geminiGenerateContent(options: GenerateOptions): Promise<{ text: string; raw: unknown }> {
+  const apiKey = getGeminiApiKey();
+  const primary = options.model ?? getGeminiModel();
+  const fallback = "gemini-2.5-flash";
+
+  const payload: Record<string, unknown> = {
+    contents: options.contents,
+    generationConfig: options.generationConfig ?? { temperature: 0.7 },
+  };
+  if (options.systemInstruction) {
+    payload.system_instruction = { parts: [{ text: options.systemInstruction }] };
+  }
+
+  try {
+    return await callGemini(primary, apiKey, payload);
+  } catch (error) {
+    if (primary === fallback) throw error;
+    const message = error instanceof Error ? error.message.toLowerCase() : "";
+    const retry =
+      error instanceof GeminiApiError &&
+      (message.includes("não encontrado") ||
+        message.includes("not found") ||
+        message.includes("not available") ||
+        message.includes("not supported"));
+    if (!retry) throw error;
+    return callGemini(fallback, apiKey, payload);
+  }
 }

@@ -1,9 +1,4 @@
-import {
-  formatGeminiApiError,
-  geminiGenerateContent,
-  getGeminiApiKey,
-  type GeminiContent,
-} from "./gemini.server";
+import { GeminiApiError, geminiGenerateContent, getGeminiApiKey, type GeminiContent } from "./gemini.server";
 import {
   normalizeSamContext,
   samConversationSystemInstruction,
@@ -54,12 +49,12 @@ export async function handleChatRequest(request: Request): Promise<Response> {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Chat request failed";
-    const status = message.includes("GEMINI_API_KEY") ? 500 : 502;
-    return Response.json(
-      {
-        error: message.includes("API Gemini") ? message : formatGeminiApiError(502, message),
-      },
-      { status },
-    );
+    const status =
+      error instanceof GeminiApiError
+        ? error.httpStatus
+        : message.includes("GEMINI_API_KEY")
+          ? 500
+          : 502;
+    return Response.json({ error: message }, { status });
   }
 }
