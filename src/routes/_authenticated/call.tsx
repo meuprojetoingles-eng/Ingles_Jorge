@@ -53,6 +53,15 @@ function CallPage() {
   const uploadedPath = useRef<string | null>(null);
 
   const onEvent = useCallback((event: LiveEvent) => {
+    if (event.type === "conversation.item.completed") {
+      const role = event.role;
+      const transcript = event.transcript;
+      if ((role === "user" || role === "assistant") && typeof transcript === "string" && transcript.trim()) {
+        turnsRef.current = [...turnsRef.current, { role, text: transcript.trim() }];
+        setTurns(turnsRef.current);
+      }
+      return;
+    }
     const role =
       event.type === "session.input_transcript.delta"
         ? "user"

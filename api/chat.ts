@@ -1,60 +1,61 @@
-// api/chat.ts  (Vercel Serverless Function — funciona sem configuração extra)
-export default async function handler(req: any, res: any) {
+import {
+  formatGeminiApiError,
+  geminiGenerateContent,
+  getGeminiApiKey,
+  type GeminiContent,
+} from "../src/lib/gemini.server";
+import {
+  normalizeSamContext,
+  samConversationSystemInstruction,
+  samOpeningUserMessage,
+} from "../src/lib/sam-prompts";
+
+export default async function handler(req: { method?: string; body?: unknown }, res: { status: (code: number) => { json: (body: unknown) => void } }) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: "Missing GEMINI_API_KEY on server" });
+  try {
+    getGeminiApiKey();
+  } catch {
+    return res.status(500).json({ error: "GEMINI_API_KEY ausente no servidor" });
   }
 
   try {
-    const { messages = [], topic = "" } = req.body ?? {};
+    const body = (req.body ?? {}) as {
+      messages?: Array<{ role: string; text: string }>;
+      topic?: string;
+      difficulty?: string;
+      register?: string;
+    };
+    const context = normalizeSamContext(body);
+    const history = body.messages ?? [];
 
-    const systemPrompt = `You are Sam, a friendly and natural American English conversation partner.
-Current topic: "${topic || "Everyday conversation"}".
-Keep your responses short, natural, and conversational (1 to 3 sentences), just like a real phone call.
-Ask a light follow-up question to keep the learner talking. Do not use markdown, emojis, or bullet points.`;
+    const contents: GeminiContent[] =
+      history.length > 0
+        ? history.map((m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [{ text: m.text }],
+          }))
+        : [{ role: "user", parts: [{ text: samOpeningUserMessage(context) }] }];
 
-    const contents = messages.map((m: { role: string; text: string }) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.text }],
-    }));
-
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemPrompt }] },
-          contents:
-            contents.length > 0
-              ? contents
-              : [{ role: "user", parts: [{ text: "Hi Sam! Let's start our conversation." }] }],
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 150,
-          },
-        }),
+    const { text: reply } = await geminiGenerateContent({
+      systemInstruction: samConversationSystemInstruction(context),
+      contents,
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 150,
       },
-    );
+    });
 
-    if (!response.ok) {
-      const errText = await response.text();
-      return res.status(response.status).json({ error: errText });
-    }
-
-    const data = await response.json();
-    const reply =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-      "Sorry, I didn't catch that. Could you say it again?";
-
-    return res.status(200).json({ reply });
+    return res.status(200).json({
+      reply: reply || "Sorry, I didn't catch that. Could you say it again?",
+    });
   } catch (error) {
-    return res.status(500).json({
-      error: error instanceof Error ? error.message : "Chat request failed",
+    const message = error instanceof Error ? error.message : "Chat request failed";
+    const status = message.includes("GEMINI_API_KEY") ? 500 : 502;
+    return res.status(status).json({
+      error: message.includes("API Gemini") ? message : formatGeminiApiError(502, message),
     });
   }
 }

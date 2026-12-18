@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { isRegister, type Register } from "@/lib/register";
+import { isDifficulty, type Difficulty } from "@/lib/topics";
+
 export type LiveEvent = {
   type: string;
   reason?: string;
@@ -162,6 +165,8 @@ function createFreeVoice(options: FreeVoiceOptions) {
   let microphone: MediaStream | undefined;
   let recognition: SpeechRecognitionInstance | null = null;
   let topic = "";
+  let difficulty: Difficulty = "medium";
+  let register: Register = "neutral";
   const history: Message[] = [];
 
   function release() {
@@ -261,7 +266,7 @@ function createFreeVoice(options: FreeVoiceOptions) {
       const response = await fetch(options.chatUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history, topic }),
+        body: JSON.stringify({ messages: history, topic, difficulty, register }),
       });
 
       const data = await response.json();
@@ -318,6 +323,8 @@ function createFreeVoice(options: FreeVoiceOptions) {
           : typeof extra.topicTitle === "string"
             ? extra.topicTitle
             : "";
+      difficulty = isDifficulty(extra.difficulty) ? extra.difficulty : "medium";
+      register = isRegister(extra.register) ? extra.register : "neutral";
 
       recognition = new SpeechRecognitionCtor();
       recognition.lang = "en-US";

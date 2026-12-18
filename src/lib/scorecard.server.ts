@@ -1,5 +1,4 @@
-import { streamResponse } from "@lovable.dev/ai-gateway";
-
+import { geminiGenerateContent, getGeminiScorecardModel } from "./gemini.server";
 import { clampScore, scorecardSchema, withSessionRegister, type Scorecard } from "./scorecard";
 import { isRegister, registerLabel } from "./register";
 import { isDifficulty, learnerLevel } from "./topics";
@@ -12,16 +11,7 @@ function list(properties: Record<string, typeof text>) {
     items: { type: "object", properties, required: Object.keys(properties), additionalProperties: false },
   } as const;
 }
-function nullableObject(properties: Record<string, typeof text>) {
-  return {
-    type: ["object", "null"],
-    properties,
-    required: Object.keys(properties),
-    additionalProperties: false,
-  } as const;
-}
-
-const jsonSchema = {
+const geminiJsonSchema = {
   type: "object",
   properties: {
     clarity_score: { type: "integer" },
@@ -32,7 +22,13 @@ const jsonSchema = {
     vault: list({ expression: text, meaning: text, example: text }),
     discourse_markers: list({ expression: text, note: text }),
     repair_phrases: list({ expression: text, when: text }),
-    everyday_chunk: nullableObject({ chunk: text, meaning: text, example: text }),
+    everyday_chunk: {
+      type: "object",
+      nullable: true,
+      properties: { chunk: text, meaning: text, example: text },
+      required: ["chunk", "meaning", "example"],
+      additionalProperties: false,
+    },
   },
   required: [
     "clarity_score",
@@ -91,32 +87,19 @@ export async function generateScorecard(input: {
     .map((turn) => `${turn.role === "user" ? "LEARNER" : "SAM"}: ${turn.text.trim()}`)
     .join("\n");
   const register = isRegister(input.register) ? input.register : "neutral";
-  const stream = await streamResponse({
-    model: "openai/gpt-6-astra",
-    instructions,
-    input: [
-      {
-        role: "user",
-        content: `Topic title: ${input.topic}\nLearner level: ${isDifficulty(input.difficulty) ? learnerLevel(input.difficulty) : "B1 to C1"}\nDifficulty: ${input.difficulty}\nSpeech register: ${registerLabel(register)}\n\nTranscript:\n${dialogue}`,
-      },
-    ],
-    text: { format: { type: "json_schema", name: "feynman_scorecard", schema: jsonSchema, strict: true } },
+  const userContent = `Topic title: ${input.topic}\nLearner level: ${isDifficulty(input.difficulty) ? learnerLevel(input.difficulty) : "B1 to C1"}\nDifficulty: ${input.difficulty}\nSpeech register: ${registerLabel(register)}\n\nTranscript:\n${dialogue}`;
+
+  const { text: output } = await geminiGenerateContent({
+    model: getGeminiScorecardModel(),
+    systemInstruction: instructions,
+    contents: [{ role: "user", parts: [{ text: userContent }] }],
+    generationConfig: {
+      temperature: 0.3,
+      responseMimeType: "application/json",
+      responseSchema: geminiJsonSchema,
+    },
   });
-  let output = "";
-  let completed = false;
-  for await (const event of stream) {
-    if (event.type === "response.completed") {
-      completed = event.response.status === "completed";
-      output = event.response.output
-        .flatMap((item) =>
-          item.type === "message"
-            ? item.content.flatMap((part) => (part.type === "output_text" ? [part.text] : []))
-            : [],
-        )
-        .join("");
-    }
-  }
-  if (!completed || !output.trim()) throw new Error("The report did not complete");
+  if (!output.trim()) throw new Error("The report did not complete");
   const scorecard = scorecardSchema.parse(JSON.parse(output));
   return withSessionRegister({ ...scorecard, clarity_score: clampScore(scorecard.clarity_score) }, register);
 }

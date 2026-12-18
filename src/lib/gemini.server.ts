@@ -1,0 +1,93 @@
+const DEFAULT_MODEL = "gemini-2.0-flash-lite";
+
+export type GeminiContent = {
+  role: "user" | "model";
+  parts: Array<{ text: string }>;
+};
+
+export function getGeminiApiKey(): string {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) throw new Error("GEMINI_API_KEY ausente no servidor");
+  return key;
+}
+
+/** Chat and other server calls — override with GEMINI_MODEL on Vercel. */
+export function getGeminiModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+}
+
+/** Post-call scorecard — falls back to {@link getGeminiModel}. */
+export function getGeminiScorecardModel(): string {
+  return process.env.GEMINI_SCORECARD_MODEL?.trim() || getGeminiModel();
+}
+
+export function formatGeminiApiError(status: number, body: string): string {
+  let detail = body.trim();
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string; status?: string } };
+    if (parsed.error?.message) detail = parsed.error.message;
+  } catch {
+    // keep raw body
+  }
+
+  const lower = detail.toLowerCase();
+  if (
+    status === 404 ||
+    lower.includes("not found") ||
+    lower.includes("not supported") ||
+    lower.includes("is not available")
+  ) {
+    return (
+      "Modelo Gemini indisponível ou não encontrado. Na Vercel, defina GEMINI_MODEL " +
+      `(por exemplo gemini-2.0-flash-lite ou gemini-2.5-flash) e faça redeploy. Detalhe: ${detail}`
+    );
+  }
+  if (status === 401 || status === 403 || lower.includes("api key") || lower.includes("permission")) {
+    return "Chave da API Gemini inválida ou sem permissão. Configure GEMINI_API_KEY nos secrets do projeto.";
+  }
+  if (status === 429 || lower.includes("resource exhausted") || lower.includes("quota")) {
+    return "Limite de uso da API Gemini atingido. Aguarde alguns minutos e tente de novo.";
+  }
+  if (status >= 500) {
+    return `Serviço Gemini temporariamente indisponível (${status}). Tente novamente em instantes.`;
+  }
+  return `Erro na API Gemini (${status}): ${detail}`;
+}
+
+type GenerateOptions = {
+  model?: string;
+  systemInstruction?: string;
+  contents: GeminiContent[];
+  generationConfig?: Record<string, unknown>;
+};
+
+export async function geminiGenerateContent(options: GenerateOptions): Promise<{ text: string; raw: unknown }> {
+  const apiKey = getGeminiApiKey();
+  const model = options.model ?? getGeminiModel();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
+
+  const body: Record<string, unknown> = {
+    contents: options.contents,
+    generationConfig: options.generationConfig ?? { temperature: 0.7 },
+  };
+  if (options.systemInstruction) {
+    body.system_instruction = { parts: [{ text: options.systemInstruction }] };
+  }
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(formatGeminiApiError(response.status, errText));
+  }
+
+  const data = (await response.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim() ?? "";
+  return { text, raw: data };
+}
