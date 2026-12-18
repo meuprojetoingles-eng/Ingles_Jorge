@@ -1,4 +1,3 @@
-import { LovableMark } from "@lovable.dev/cloud-auth-js/react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -6,7 +5,6 @@ import { Wordmark } from "@/components/app-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
 import { pageHead } from "@/lib/seo";
 
@@ -35,7 +33,6 @@ function AuthPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Social sign-in returns here: once the session exists, continue to the app.
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => {
       if (data.session) void navigate({ to: "/topics", replace: true });
@@ -64,15 +61,17 @@ function AuthPage() {
     setBusy(false);
   }
 
-  async function social(provider: "google" | "lovable") {
+  async function signInWithGoogle() {
+    setBusy(true);
     setError(null);
-    const result = await lovable.auth.signInWithOAuth(provider, { redirect_uri: `${window.location.origin}/auth` });
-    if (result.error) {
-      setError("Não foi possível entrar por esse método. Tente novamente.");
-      return;
+    const { error: failure } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: `${window.location.origin}/auth` },
+    });
+    if (failure) {
+      setError("Não foi possível entrar com o Google. Tente novamente.");
+      setBusy(false);
     }
-    if (result.redirected) return;
-    void navigate({ to: "/topics", replace: true });
   }
 
   async function forgot() {
@@ -100,13 +99,9 @@ function AuthPage() {
           </p>
 
           <div className="mt-6 grid gap-2.5">
-            <Button type="button" variant="outline" className={socialButton} onClick={() => social("google")}>
+            <Button type="button" variant="outline" disabled={busy} className={socialButton} onClick={signInWithGoogle}>
               <GoogleLogo />
               Continue with Google
-            </Button>
-            <Button type="button" variant="outline" className={socialButton} onClick={() => social("lovable")}>
-              <LovableMark className="size-[18px]" />
-              Continue with Lovable
             </Button>
           </div>
 
