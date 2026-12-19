@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { isRegister, type Register } from "./register";
+import { isSpeakMode, type SpeakMode } from "./speak-mode";
 
 const phrasePair = z.object({ expression: z.string(), note: z.string() });
 const repairPair = z.object({ expression: z.string(), when: z.string() });
@@ -24,6 +25,8 @@ export const scorecardSchema = z.object({
   everyday_chunk: everydayChunk.nullable().default(null),
   /** Saved with the report when the learner chose a register on the call (not from the model). */
   register: z.enum(["casual", "neutral", "polite"]).optional(),
+  /** Saved with the report when the learner chose to speak English or Portuguese. */
+  speakMode: z.enum(["english", "portuguese"]).optional(),
 });
 
 export type Scorecard = z.infer<typeof scorecardSchema>;
@@ -55,12 +58,17 @@ export function parseScorecard(data: unknown): Scorecard | null {
     repair_phrases: raw.repair_phrases ?? [],
     everyday_chunk: raw.everyday_chunk ?? null,
     register: isRegister(raw.register) ? raw.register : undefined,
+    speakMode: isSpeakMode(raw.speakMode) ? raw.speakMode : undefined,
   });
   return parsed.success ? parsed.data : null;
 }
 
 export function withSessionRegister(scorecard: Scorecard, register: Register): Scorecard {
   return { ...scorecard, register };
+}
+
+export function withSessionSpeakMode(scorecard: Scorecard, speakMode: SpeakMode): Scorecard {
+  return { ...scorecard, speakMode };
 }
 
 export const gapKindLabels: Record<string, string> = {

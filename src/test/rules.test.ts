@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { computeStreak, lastDays } from "@/lib/progress";
 import { clampScore, parseScorecard } from "@/lib/scorecard";
 import { isRegister, registerIds } from "@/lib/register";
+import { isSpeakMode, recognitionLang, recognitionListeningHint, speakModeIds } from "@/lib/speak-mode";
+import { samConversationSystemInstruction } from "@/lib/sam-prompts";
 import { compareShadowing } from "@/lib/shadowing";
 import { difficulties, difficultyIds, isDifficulty, learnerLevel, topics } from "@/lib/topics";
 import { appendDelta, countUserWords, MIN_USER_WORDS } from "@/lib/transcript";
@@ -52,6 +54,28 @@ describe("register", () => {
     expect(registerIds).toEqual(["casual", "neutral", "polite"]);
     expect(isRegister("polite")).toBe(true);
     expect(isRegister("formal")).toBe(false);
+  });
+});
+
+describe("speak mode", () => {
+  it("lets the learner speak English or Portuguese, and Sam still answers in English", () => {
+    expect(speakModeIds).toEqual(["english", "portuguese"]);
+    expect(isSpeakMode("portuguese")).toBe(true);
+    expect(isSpeakMode("spanish")).toBe(false);
+    expect(recognitionLang("english")).toBe("en-US");
+    expect(recognitionLang("portuguese")).toBe("pt-BR");
+    expect(recognitionListeningHint("english")).toContain("inglês");
+    expect(recognitionListeningHint("portuguese")).toContain("português");
+  });
+  it("tells Sam to expect Portuguese and still reply in English", () => {
+    const prompt = samConversationSystemInstruction({
+      topic: "How rain forms",
+      difficulty: "medium",
+      register: "neutral",
+      speakMode: "portuguese",
+    });
+    expect(prompt).toContain("Brazilian Portuguese");
+    expect(prompt).toContain("Always answer in English yourself");
   });
 });
 

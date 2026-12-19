@@ -23,6 +23,7 @@ export async function handleChatRequest(request: Request): Promise<Response> {
       topic?: string;
       difficulty?: string;
       register?: string;
+      speakMode?: string;
     };
     const context = normalizeSamContext(body);
     const history = body.messages ?? [];

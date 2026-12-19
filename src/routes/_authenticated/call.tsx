@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowLeft, Captions, CaptionsOff, Loader2, Mic, MicOff, PhoneOff, Sparkles, Volume2 } from "lucide-react";
+import { ArrowLeft, Captions, CaptionsOff, Loader2, Mic, MicOff, PhoneOff, RefreshCw, Sparkles, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
@@ -13,6 +13,7 @@ import { formatDuration } from "@/lib/queries";
 import { pageHead } from "@/lib/seo";
 import { createSessionReport } from "@/lib/sessions.functions";
 import { isRegister, registerLabel } from "@/lib/register";
+import { isSpeakMode, recognitionListeningHint, speakModeLabel } from "@/lib/speak-mode";
 import { categoryLabel, difficultyLabel, isDifficulty } from "@/lib/topics";
 import { appendDelta, countUserWords, MIN_USER_WORDS, type Turn } from "@/lib/transcript";
 
@@ -22,8 +23,9 @@ export const Route = createFileRoute("/_authenticated/call")({
     category: z.string().optional(),
     difficulty: z.string().optional(),
     register: z.string().optional(),
+    speakMode: z.string().optional(),
   }),
-  head: () => pageHead("Sessão de voz", "Explique o tema em inglês, em voz alta, para Sam, o aluno curioso."),
+  head: () => pageHead("Sessão de voz", "Explique o tema em voz alta para Sam, o aluno curioso."),
   component: CallPage,
 });
 
@@ -36,6 +38,7 @@ function CallPage() {
   const category = search.category ?? "free";
   const difficulty = isDifficulty(search.difficulty) ? search.difficulty : "medium";
   const register = isRegister(search.register) ? search.register : "neutral";
+  const speakMode = isSpeakMode(search.speakMode) ? search.speakMode : "english";
 
   const [turns, setTurns] = useState<Turn[]>([]);
   const turnsRef = useRef<Turn[]>([]);
@@ -75,10 +78,18 @@ function CallPage() {
 
   const onMicrophone = useCallback((stream: MediaStream) => {
     // A separate copy of the microphone feeds the level meter and the learner's own recording.
+    if (recorder.current && recorder.current.state !== "inactive") {
+      try {
+        recorder.current.stop();
+      } catch {
+        // The previous recorder may already have stopped with the old track.
+      }
+    }
+    recordingStream.current?.getTracks().forEach((track) => track.stop());
+
     const copy = stream.clone();
     recordingStream.current = copy;
     setMicStream(copy);
-    chunks.current = [];
     try {
       const mediaRecorder = new MediaRecorder(copy);
       mediaRecorder.ondataavailable = (event) => {
@@ -93,8 +104,8 @@ function CallPage() {
 
   const getStartPayload = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
-    return { token: data.session?.access_token ?? "", topic, difficulty, register };
-  }, [topic, difficulty, register]);
+    return { token: data.session?.access_token ?? "", topic, difficulty, register, speakMode };
+  }, [topic, difficulty, register, speakMode]);
 
   const call = useLiveVoice({ onEvent, onMicrophone, getStartPayload });
   const connected = call.status === "connected";
@@ -144,6 +155,7 @@ function CallPage() {
           category,
           difficulty,
           register,
+          speakMode,
           durationSeconds: duration.current,
           audioPath: uploadedPath.current,
           transcript: turnsRef.current,
@@ -158,15 +170,26 @@ function CallPage() {
         return;
       }
       setPhase("call");
+      const spoken = countUserWords(turnsRef.current);
       setProblem(
         result.error === "too_short"
-          ? "Você falou muito pouco para gerar um relatório. Comece uma nova chamada e explique o tema com calma."
-          : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
+          ? `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Abra Transcrição para ver se o microfone está captando sua voz; fale frases inteiras, pause 2 segundos e tente Finish de novo.${
+              speakMode === "english"
+                ? " Se estiver falando em português, volte em Tópicos e escolha Falo em português."
+                : " No Chrome, confira se o microfone do site está liberado."
+            }`
+          : result.error === "scorecard"
+            ? `Não foi possível gerar o relatório com a IA.${result.detail ? ` ${result.detail}` : ""} Sua conversa continua aqui: tente Finish & See Feedback de novo em alguns segundos.`
+            : result.error === "save"
+              ? "Não foi possível salvar a sessão agora. Sua conversa continua aqui: tente Finish & See Feedback de novo."
+              : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
       );
     },
     onError: () => {
       setPhase("call");
-      setProblem("Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.");
+      setProblem(
+        "A conexão com o servidor caiu antes do relatório. Sua conversa continua aqui: tente Finish & See Feedback de novo.",
+      );
     },
   });
 
@@ -178,6 +201,7 @@ function CallPage() {
     startedAt.current = null;
     uploadedPath.current = null;
     setMicStream(null);
+    chunks.current = [];
     call.start();
   }
 
@@ -217,13 +241,15 @@ function CallPage() {
         : call.status === "stopping"
           ? "Encerrando a chamada…"
           : connected
-            ? call.muted
-              ? "Microfone silenciado"
-              : speaker === "ai"
-                ? "Sam está falando"
-                : speaker === "user"
-                  ? "Sam está ouvindo você"
-                  : "Sua vez — explique com calma"
+            ? call.microphoneLost
+              ? "Microfone interrompido"
+              : call.muted
+                ? "Microfone silenciado"
+                : speaker === "ai"
+                  ? "Sam está falando"
+                  : speaker === "user"
+                    ? "Sam está ouvindo você"
+                    : "Sua vez — explique com calma"
             : "Pronto quando você estiver";
 
   return (
@@ -236,7 +262,7 @@ function CallPage() {
       <section className="mt-4 overflow-hidden rounded-[2rem] bg-ink text-ink-foreground shadow-soft">
         <div className="px-6 pt-8 text-center sm:px-10">
           <p className="text-sm text-ink-muted">
-            {categoryLabel(category)} · {difficultyLabel(difficulty)} · {registerLabel(register)}
+            {categoryLabel(category)} · {difficultyLabel(difficulty)} · {registerLabel(register)} · {speakModeLabel(speakMode)}
           </p>
           <h1 className="mx-auto mt-2 max-w-xl text-2xl font-semibold leading-snug sm:text-4xl">{topic}</h1>
         </div>
@@ -252,10 +278,15 @@ function CallPage() {
 
         <audio ref={call.audioRef} controls className="sr-only" />
 
-        {(call.error || problem) && phase === "call" && (
+        {(call.error || problem || call.microphoneLost) && phase === "call" && (
           <p role="alert" className="mx-6 mb-4 rounded-2xl bg-ink-soft px-4 py-3 text-center text-sm sm:mx-10">
-            {problem ?? "A chamada não conectou ou foi interrompida. Comece uma nova chamada para tentar de novo."}
-            {!problem && call.error && <span className="mt-1 block text-xs text-ink-muted">Detalhe: {call.error}</span>}
+            {problem ??
+              (call.microphoneLost
+                ? (call.error ?? "O microfone parou. Toque em Reconectar microfone para continuar a chamada.")
+                : "A chamada não conectou ou foi interrompida. Comece uma nova chamada para tentar de novo.")}
+            {!problem && !call.microphoneLost && call.error && (
+              <span className="mt-1 block text-xs text-ink-muted">Detalhe: {call.error}</span>
+            )}
           </p>
         )}
 
@@ -284,6 +315,12 @@ function CallPage() {
                   Ouvir Sam
                 </Button>
               )}
+              {call.microphoneLost && (
+                <Button variant="hero" size="xl" onClick={() => call.reconnectMicrophone()}>
+                  <RefreshCw />
+                  Reconectar microfone
+                </Button>
+              )}
             </>
           )}
           <Button variant="secondary" size="xl" onClick={() => setShowCaptions(!showCaptions)} aria-pressed={showCaptions}>
@@ -307,13 +344,22 @@ function CallPage() {
 
       {idle && turns.length === 0 && phase === "call" && (
         <p className="mt-5 text-center text-sm text-muted-foreground">
-          Ao iniciar, o navegador pede acesso ao microfone. Sam cumprimenta você e faz perguntas; ele não corrige seu
-          inglês durante a conversa. Se travar, fale em português: ele entende e mostra como dizer em inglês.
+          {speakMode === "portuguese"
+            ? "Ao iniciar, o navegador pede acesso ao microfone. Fale em português: Sam entende, responde em inglês e mostra como dizer a ideia."
+            : "Ao iniciar, o navegador pede acesso ao microfone. Sam cumprimenta você e faz perguntas; ele não corrige seu inglês durante a conversa. Se travar, fale em português: ele entende e mostra como dizer em inglês."}
         </p>
       )}
       {connected && userWords < MIN_USER_WORDS && (
         <p className="mt-5 text-center text-sm text-muted-foreground">
           Fale pelo menos algumas frases para o relatório ter o que analisar.
+        </p>
+      )}
+      {connected && (
+        <p className="mt-3 text-center text-sm text-muted-foreground">{recognitionListeningHint(speakMode)}</p>
+      )}
+      {connected && (
+        <p className="mt-2 text-center text-sm text-muted-foreground">
+          Fale a frase inteira, pause cerca de 2 segundos e só então o Sam responde.
         </p>
       )}
 
