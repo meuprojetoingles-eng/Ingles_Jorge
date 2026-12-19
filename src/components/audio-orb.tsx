@@ -54,6 +54,13 @@ export function AudioOrb({ micStream, audioRef, live, onSpeakerChange }: Props) 
       return analyser;
     }
 
+    function resumeMeter() {
+      if (document.visibilityState === "visible") void audioContext?.resume();
+    }
+
+    document.addEventListener("visibilitychange", resumeMeter);
+    window.addEventListener("pageshow", resumeMeter);
+
     function draw() {
       frame = requestAnimationFrame(draw);
       tick++;
@@ -121,6 +128,8 @@ export function AudioOrb({ micStream, audioRef, live, onSpeakerChange }: Props) 
     draw();
     return () => {
       cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", resumeMeter);
+      window.removeEventListener("pageshow", resumeMeter);
       void audioContext?.close();
     };
   }, [micStream, audioRef, live]);

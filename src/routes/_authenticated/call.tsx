@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowLeft, Captions, CaptionsOff, Loader2, Mic, MicOff, PhoneOff, Sparkles, Volume2 } from "lucide-react";
+import { ArrowLeft, Captions, CaptionsOff, Loader2, Mic, MicOff, PhoneOff, RefreshCw, Sparkles, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
@@ -75,10 +75,18 @@ function CallPage() {
 
   const onMicrophone = useCallback((stream: MediaStream) => {
     // A separate copy of the microphone feeds the level meter and the learner's own recording.
+    if (recorder.current && recorder.current.state !== "inactive") {
+      try {
+        recorder.current.stop();
+      } catch {
+        // The previous recorder may already have stopped with the old track.
+      }
+    }
+    recordingStream.current?.getTracks().forEach((track) => track.stop());
+
     const copy = stream.clone();
     recordingStream.current = copy;
     setMicStream(copy);
-    chunks.current = [];
     try {
       const mediaRecorder = new MediaRecorder(copy);
       mediaRecorder.ondataavailable = (event) => {
@@ -178,6 +186,7 @@ function CallPage() {
     startedAt.current = null;
     uploadedPath.current = null;
     setMicStream(null);
+    chunks.current = [];
     call.start();
   }
 
@@ -217,13 +226,15 @@ function CallPage() {
         : call.status === "stopping"
           ? "Encerrando a chamada…"
           : connected
-            ? call.muted
-              ? "Microfone silenciado"
-              : speaker === "ai"
-                ? "Sam está falando"
-                : speaker === "user"
-                  ? "Sam está ouvindo você"
-                  : "Sua vez — explique com calma"
+            ? call.microphoneLost
+              ? "Microfone interrompido"
+              : call.muted
+                ? "Microfone silenciado"
+                : speaker === "ai"
+                  ? "Sam está falando"
+                  : speaker === "user"
+                    ? "Sam está ouvindo você"
+                    : "Sua vez — explique com calma"
             : "Pronto quando você estiver";
 
   return (
@@ -252,10 +263,15 @@ function CallPage() {
 
         <audio ref={call.audioRef} controls className="sr-only" />
 
-        {(call.error || problem) && phase === "call" && (
+        {(call.error || problem || call.microphoneLost) && phase === "call" && (
           <p role="alert" className="mx-6 mb-4 rounded-2xl bg-ink-soft px-4 py-3 text-center text-sm sm:mx-10">
-            {problem ?? "A chamada não conectou ou foi interrompida. Comece uma nova chamada para tentar de novo."}
-            {!problem && call.error && <span className="mt-1 block text-xs text-ink-muted">Detalhe: {call.error}</span>}
+            {problem ??
+              (call.microphoneLost
+                ? (call.error ?? "O microfone parou. Toque em Reconectar microfone para continuar a chamada.")
+                : "A chamada não conectou ou foi interrompida. Comece uma nova chamada para tentar de novo.")}
+            {!problem && !call.microphoneLost && call.error && (
+              <span className="mt-1 block text-xs text-ink-muted">Detalhe: {call.error}</span>
+            )}
           </p>
         )}
 
@@ -282,6 +298,12 @@ function CallPage() {
                 <Button variant="secondary" size="xl" onClick={call.resumePlayback}>
                   <Volume2 />
                   Ouvir Sam
+                </Button>
+              )}
+              {call.microphoneLost && (
+                <Button variant="hero" size="xl" onClick={() => call.reconnectMicrophone()}>
+                  <RefreshCw />
+                  Reconectar microfone
                 </Button>
               )}
             </>

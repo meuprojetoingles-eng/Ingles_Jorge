@@ -34,6 +34,7 @@ use the editor.
 - Voice calls go browser → `/api/live` WebSocket (`src/lib/live-relay.server.ts`, dispatched in `src/server.ts`, served in dev by `live-vite-plugin.ts`) → AI Gateway Live. Why: the relay must stay open for heartbeats; a one-shot endpoint hangs up the call.
 - The relay verifies the caller's access token and takes topic and difficulty from the `app.start` message before opening a Gateway session. Why: calls are billed, so only signed-in learners may start one.
 - `src/hooks/use-live-voice.ts` owns microphone, WebRTC, heartbeat and cleanup; pages use its state and actions only. Why: duplicated media effects leak paid sessions.
+- Voice-call resume after background (mic track health, ask-Sam timeout, wake-lock eligibility, flag recovery) lives in the browser-safe `voice-session` module so the call hook, orb and tests share them. Why: locking the phone must not leave SpeechRecognition, the mic or AudioContext stuck.
 - The post-call report is one structured-output Responses call in `src/lib/scorecard.server.ts`, saved by the `createSessionReport` server function. Why: scoring, saving the session and filling the vault must happen together.
 - Signed-in pages live under `src/routes/_authenticated/` and read their own rows with the browser client (RLS); totals come from the `get_progress_stats` SQL function. Why: aggregates must cover all rows, not one page of them.
 - Pure rules (streak, score clamp, transcript joining, minimum words) live in `src/lib/progress.ts`, `scorecard.ts`, `transcript.ts` with tests in `src/test/rules.test.ts`.
