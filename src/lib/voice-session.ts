@@ -1,3 +1,5 @@
+import type { SpeakMode } from "./speak-mode";
+
 /** Shared voice-call resume rules for the live hook, the call page and tests. */
 
 export const ASK_SAM_TIMEOUT_MS = 45_000;
@@ -76,6 +78,15 @@ export function takeFinalRecognitionSegments(
   return { finals, hasInterim };
 }
 
+export function latestInterimTranscript(results: RecognitionSegment[], resultIndex: number): string {
+  let interim = "";
+  for (let index = resultIndex; index < results.length; index++) {
+    const item = results[index];
+    if (!item?.isFinal && item.transcript.trim()) interim = item.transcript.trim();
+  }
+  return interim;
+}
+
 export function mergeUtteranceBuffer(parts: string[]): string {
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
@@ -98,12 +109,17 @@ const SHORT_SAM_REPLIES = new Set([
 ]);
 
 /** Drop one-word noise and echo fragments before they become a Sam turn. */
-export function shouldSendUtteranceToSam(text: string): boolean {
+export function shouldSendUtteranceToSam(text: string, speakMode: SpeakMode = "english"): boolean {
   const normalized = text.trim().replace(/\s+/g, " ");
   if (!normalized) return false;
   const words = normalized.split(" ").filter(Boolean);
-  if (words.length >= 3) return true;
-  if (normalized.length >= 18) return true;
+  if (speakMode === "portuguese") {
+    if (words.length >= 2) return true;
+    if (normalized.length >= 10) return true;
+  } else {
+    if (words.length >= 3) return true;
+    if (normalized.length >= 18) return true;
+  }
   if (words.length === 1 && SHORT_SAM_REPLIES.has(words[0]!.toLowerCase())) return true;
   if (words.length === 2 && SHORT_SAM_REPLIES.has(words[0]!.toLowerCase())) return true;
   return false;

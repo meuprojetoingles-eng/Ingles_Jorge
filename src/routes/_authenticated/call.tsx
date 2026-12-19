@@ -173,10 +173,10 @@ function CallPage() {
       const spoken = countUserWords(turnsRef.current);
       setProblem(
         result.error === "too_short"
-          ? `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Continue a mesma chamada ou comece outra e explique o tema com frases inteiras.${
+          ? `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Abra Transcrição para ver se o microfone está captando sua voz; fale frases inteiras, pause 2 segundos e tente Finish de novo.${
               speakMode === "english"
                 ? " Se estiver falando em português, volte em Tópicos e escolha Falo em português."
-                : ""
+                : " No Chrome, confira se o microfone do site está liberado."
             }`
           : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
       );

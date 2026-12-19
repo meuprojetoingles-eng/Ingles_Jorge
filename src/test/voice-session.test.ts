@@ -39,10 +39,12 @@ describe("voice session rules", () => {
   });
 
   it("drops tiny junk fragments but still accepts short real replies", () => {
-    expect(shouldSendUtteranceToSam("2007 years")).toBe(false);
-    expect(shouldSendUtteranceToSam("I wake up at seven")).toBe(true);
-    expect(shouldSendUtteranceToSam("yes")).toBe(true);
-    expect(shouldSendUtteranceToSam("sim")).toBe(true);
+    expect(shouldSendUtteranceToSam("2007 years", "english")).toBe(false);
+    expect(shouldSendUtteranceToSam("I wake up at seven", "english")).toBe(true);
+    expect(shouldSendUtteranceToSam("yes", "english")).toBe(true);
+    expect(shouldSendUtteranceToSam("sim", "portuguese")).toBe(true);
+    expect(shouldSendUtteranceToSam("eu acordo cedo", "portuguese")).toBe(true);
+    expect(shouldSendUtteranceToSam("oi", "portuguese")).toBe(false);
   });
   it("treats a missing or ended microphone as needing a restart", () => {
     expect(microphoneNeedsRestart(null)).toBe(true);

@@ -12,6 +12,7 @@ import {
   MIC_RECONNECT_FAILED_MESSAGE,
   microphoneNeedsRestart,
   LISTEN_AFTER_SAM_MS,
+  latestInterimTranscript,
   mergeUtteranceBuffer,
   RECOGNITION_RESTART_MS,
   RESUME_DEBOUNCE_MS,
@@ -271,6 +272,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
   let flagSafetyTimer: ReturnType<typeof setTimeout> | null = null;
   let resumeRecovery = false;
   let utteranceParts: string[] = [];
+  let lastInterimTranscript = "";
   let utteranceFlushTimer: ReturnType<typeof setTimeout> | null = null;
   const history: Message[] = [];
 
@@ -284,6 +286,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
   function resetUtteranceBuffer() {
     clearUtteranceFlushTimer();
     utteranceParts = [];
+    lastInterimTranscript = "";
   }
 
   function clearTimers() {
@@ -311,13 +314,18 @@ export function createFreeVoice(options: FreeVoiceOptions) {
         if (utteranceParts.length) scheduleUtteranceFlush();
         return;
       }
+      if (!mergeUtteranceBuffer(utteranceParts) && lastInterimTranscript.trim()) {
+        utteranceParts.push(lastInterimTranscript.trim());
+        lastInterimTranscript = "";
+      }
       const text = mergeUtteranceBuffer(utteranceParts);
-      utteranceParts = [];
       if (!text) return;
-      if (!shouldSendUtteranceToSam(text)) {
+      if (!shouldSendUtteranceToSam(text, speakMode)) {
         scheduleListening();
         return;
       }
+      utteranceParts = [];
+      lastInterimTranscript = "";
       try {
         recognition?.stop();
       } catch {
@@ -340,6 +348,8 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     }
     const resultIndex = typeof event?.resultIndex === "number" ? event.resultIndex : 0;
     const { finals } = takeFinalRecognitionSegments(segments, resultIndex);
+    const interim = latestInterimTranscript(segments, resultIndex);
+    if (interim) lastInterimTranscript = interim;
     if (finals.length) utteranceParts.push(...finals);
     if (finals.length || segments.slice(resultIndex).some((segment) => !segment.isFinal && segment.transcript.trim())) {
       scheduleUtteranceFlush();
