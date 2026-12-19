@@ -13,7 +13,7 @@ import { formatDuration } from "@/lib/queries";
 import { pageHead } from "@/lib/seo";
 import { createSessionReport } from "@/lib/sessions.functions";
 import { isRegister, registerLabel } from "@/lib/register";
-import { isSpeakMode, speakModeLabel } from "@/lib/speak-mode";
+import { isSpeakMode, recognitionListeningHint, speakModeLabel } from "@/lib/speak-mode";
 import { categoryLabel, difficultyLabel, isDifficulty } from "@/lib/topics";
 import { appendDelta, countUserWords, MIN_USER_WORDS, type Turn } from "@/lib/transcript";
 
@@ -170,9 +170,14 @@ function CallPage() {
         return;
       }
       setPhase("call");
+      const spoken = countUserWords(turnsRef.current);
       setProblem(
         result.error === "too_short"
-          ? "Você falou muito pouco para gerar um relatório. Comece uma nova chamada e explique o tema com calma."
+          ? `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Continue a mesma chamada ou comece outra e explique o tema com frases inteiras.${
+              speakMode === "english"
+                ? " Se estiver falando em português, volte em Tópicos e escolha Falo em português."
+                : ""
+            }`
           : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
       );
     },
@@ -343,15 +348,12 @@ function CallPage() {
           Fale pelo menos algumas frases para o relatório ter o que analisar.
         </p>
       )}
-      {connected && speakMode === "english" && (
-        <p className="mt-3 text-center text-sm text-muted-foreground">
-          Fale em inglês até o fim da ideia e pause um instante antes que o Sam responda. Se preferir explicar em português, volte em
-          Tópicos e escolha <strong>Falo em português</strong>.
-        </p>
+      {connected && (
+        <p className="mt-3 text-center text-sm text-muted-foreground">{recognitionListeningHint(speakMode)}</p>
       )}
-      {connected && speakMode === "portuguese" && (
-        <p className="mt-3 text-center text-sm text-muted-foreground">
-          Explique em português com calma e deixe uma pausa curta no fim; o Sam só responde depois desse silêncio.
+      {connected && (
+        <p className="mt-2 text-center text-sm text-muted-foreground">
+          Fale a frase inteira, pause cerca de 2 segundos e só então o Sam responde.
         </p>
       )}
 

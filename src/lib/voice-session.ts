@@ -6,7 +6,7 @@ export const RESUME_DEBOUNCE_MS = 80;
 /** Wait for a natural pause before sending the learner's turn to Sam. */
 export const USER_UTTERANCE_PAUSE_MS = 1_800;
 /** Let Sam finish speaking before opening the mic again. */
-export const LISTEN_AFTER_SAM_MS = 550;
+export const LISTEN_AFTER_SAM_MS = 900;
 export const RECOGNITION_RESTART_MS = 400;
 
 export const ASK_SAM_TIMEOUT_MESSAGE = "A resposta de Sam demorou demais. Tente falar de novo.";
@@ -78,6 +78,35 @@ export function takeFinalRecognitionSegments(
 
 export function mergeUtteranceBuffer(parts: string[]): string {
   return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+const SHORT_SAM_REPLIES = new Set([
+  "yes",
+  "yeah",
+  "yep",
+  "no",
+  "nope",
+  "ok",
+  "okay",
+  "sure",
+  "right",
+  "correct",
+  "wrong",
+  "sim",
+  "não",
+  "nao",
+]);
+
+/** Drop one-word noise and echo fragments before they become a Sam turn. */
+export function shouldSendUtteranceToSam(text: string): boolean {
+  const normalized = text.trim().replace(/\s+/g, " ");
+  if (!normalized) return false;
+  const words = normalized.split(" ").filter(Boolean);
+  if (words.length >= 3) return true;
+  if (normalized.length >= 18) return true;
+  if (words.length === 1 && SHORT_SAM_REPLIES.has(words[0]!.toLowerCase())) return true;
+  if (words.length === 2 && SHORT_SAM_REPLIES.has(words[0]!.toLowerCase())) return true;
+  return false;
 }
 
 export async function fetchWithTimeout(

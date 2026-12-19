@@ -11,6 +11,7 @@ import {
   takeFinalRecognitionSegments,
   shouldHoldWakeLock,
   shouldResumeVoiceCall,
+  shouldSendUtteranceToSam,
   speechLooksIdle,
 } from "@/lib/voice-session";
 
@@ -35,6 +36,13 @@ describe("voice session rules", () => {
     );
     expect(second.finals).toEqual(["wake up early"]);
     expect(mergeUtteranceBuffer(["First I", "wake up early"])).toBe("First I wake up early");
+  });
+
+  it("drops tiny junk fragments but still accepts short real replies", () => {
+    expect(shouldSendUtteranceToSam("2007 years")).toBe(false);
+    expect(shouldSendUtteranceToSam("I wake up at seven")).toBe(true);
+    expect(shouldSendUtteranceToSam("yes")).toBe(true);
+    expect(shouldSendUtteranceToSam("sim")).toBe(true);
   });
   it("treats a missing or ended microphone as needing a restart", () => {
     expect(microphoneNeedsRestart(null)).toBe(true);

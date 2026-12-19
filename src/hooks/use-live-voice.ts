@@ -18,6 +18,7 @@ import {
   shouldHoldWakeLock,
   shouldResumeVoiceCall,
   speechLooksIdle,
+  shouldSendUtteranceToSam,
   takeFinalRecognitionSegments,
   USER_UTTERANCE_PAUSE_MS,
 } from "@/lib/voice-session";
@@ -311,8 +312,12 @@ export function createFreeVoice(options: FreeVoiceOptions) {
         return;
       }
       const text = mergeUtteranceBuffer(utteranceParts);
-      if (!text) return;
       utteranceParts = [];
+      if (!text) return;
+      if (!shouldSendUtteranceToSam(text)) {
+        scheduleListening();
+        return;
+      }
       try {
         recognition?.stop();
       } catch {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { computeStreak, lastDays } from "@/lib/progress";
 import { clampScore, parseScorecard } from "@/lib/scorecard";
 import { isRegister, registerIds } from "@/lib/register";
-import { isSpeakMode, recognitionLang, speakModeIds } from "@/lib/speak-mode";
+import { isSpeakMode, recognitionLang, recognitionListeningHint, speakModeIds } from "@/lib/speak-mode";
 import { samConversationSystemInstruction } from "@/lib/sam-prompts";
 import { compareShadowing } from "@/lib/shadowing";
 import { difficulties, difficultyIds, isDifficulty, learnerLevel, topics } from "@/lib/topics";
@@ -64,6 +64,8 @@ describe("speak mode", () => {
     expect(isSpeakMode("spanish")).toBe(false);
     expect(recognitionLang("english")).toBe("en-US");
     expect(recognitionLang("portuguese")).toBe("pt-BR");
+    expect(recognitionListeningHint("english")).toContain("inglês");
+    expect(recognitionListeningHint("portuguese")).toContain("português");
   });
   it("tells Sam to expect Portuguese and still reply in English", () => {
     const prompt = samConversationSystemInstruction({
