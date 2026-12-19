@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { pageHead } from "@/lib/seo";
 import { isRegister, registers } from "@/lib/register";
+import { isSpeakMode, speakModes } from "@/lib/speak-mode";
 import {
   categories,
   categoryLabel,
@@ -23,6 +24,7 @@ export const Route = createFileRoute("/_authenticated/topics")({
     category: z.string().optional(),
     level: z.string().optional(),
     register: z.string().optional(),
+    speakMode: z.string().optional(),
   }),
   head: () => pageHead("Tópicos", "Escolha um tema e um nível para a sua próxima sessão de voz."),
   component: TopicsPage,
@@ -34,6 +36,7 @@ function TopicsPage() {
   const [free, setFree] = useState("");
   const level = isDifficulty(search.level) ? search.level : "medium";
   const register = isRegister(search.register) ? search.register : "neutral";
+  const speakMode = isSpeakMode(search.speakMode) ? search.speakMode : "english";
   const category = categories.some((item) => item.id === search.category) ? search.category : undefined;
   const daily = dailyChallenge(new Date());
   const visible = topics.filter((topic) => topic.difficulty === level && (!category || topic.category === category));
@@ -42,7 +45,7 @@ function TopicsPage() {
     event.preventDefault();
     const topic = free.trim();
     if (!topic) return;
-    void navigate({ to: "/call", search: { topic, category: "free", difficulty: level, register } });
+    void navigate({ to: "/call", search: { topic, category: "free", difficulty: level, register, speakMode } });
   }
 
   const chip = "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors";
@@ -65,12 +68,32 @@ function TopicsPage() {
         <Button asChild variant="hero" size="xl" className="mt-7">
           <Link
             to="/call"
-            search={{ topic: daily.title, category: daily.category, difficulty: daily.difficulty, register }}
+            search={{ topic: daily.title, category: daily.category, difficulty: daily.difficulty, register, speakMode }}
           >
             <Mic />
             Start Voice Session
           </Link>
         </Button>
+      </section>
+
+      <section className="mt-12">
+        <h2 className="text-2xl font-semibold">Língua da sua fala</h2>
+        <p className="mt-1 text-muted-foreground">
+          Fale em inglês para praticar a conversa, ou em português para ouvir o Sam devolver a ideia em inglês.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {speakModes.map((item) => (
+            <Link
+              key={item.id}
+              to="/topics"
+              search={(previous) => ({ ...previous, speakMode: item.id })}
+              className={cn(chip, speakMode === item.id ? chipOn : chipOff)}
+              title={item.hint}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
       </section>
 
       <section className="mt-12">
@@ -114,7 +137,11 @@ function TopicsPage() {
       <section className="mt-12">
         <h2 className="text-2xl font-semibold">Temas</h2>
         <div className="mt-4 flex flex-wrap gap-2">
-          <Link to="/topics" search={(previous) => ({ level: previous.level })} className={cn(chip, category ? chipOff : chipOn)}>
+          <Link
+            to="/topics"
+            search={(previous) => ({ level: previous.level, register: previous.register, speakMode: previous.speakMode })}
+            className={cn(chip, category ? chipOff : chipOn)}
+          >
             Todos
           </Link>
           {categories.map((item) => (
@@ -134,7 +161,7 @@ function TopicsPage() {
             <li key={topic.id}>
               <Link
                 to="/call"
-                search={{ topic: topic.title, category: topic.category, difficulty: topic.difficulty, register }}
+                search={{ topic: topic.title, category: topic.category, difficulty: topic.difficulty, register, speakMode }}
                 className="group flex h-full flex-col rounded-2xl border border-border bg-card p-5 shadow-soft transition-transform hover:-translate-y-0.5"
               >
                 <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -162,7 +189,11 @@ function TopicsPage() {
 
       <section className="mt-12 rounded-3xl border border-border bg-card p-6 shadow-soft sm:p-8">
         <h2 className="text-2xl font-semibold">Tema livre</h2>
-        <p className="mt-1 text-muted-foreground">Digite, em inglês, o que você quer explicar. Se travar na conversa, pode falar em português que o Sam ajuda. O nível escolhido acima vale aqui também.</p>
+        <p className="mt-1 text-muted-foreground">
+          {speakMode === "portuguese"
+            ? "Digite o tema que você quer explicar. Nesta chamada você fala em português e o Sam responde em inglês. O nível escolhido acima vale aqui também."
+            : "Digite, em inglês, o que você quer explicar. Se travar na conversa, pode falar em português que o Sam ajuda. O nível escolhido acima vale aqui também."}
+        </p>
         <form onSubmit={startFree} className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <Input
             aria-label="Tema livre"

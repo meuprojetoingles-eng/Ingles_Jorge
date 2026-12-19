@@ -13,6 +13,7 @@ import { formatDuration } from "@/lib/queries";
 import { pageHead } from "@/lib/seo";
 import { createSessionReport } from "@/lib/sessions.functions";
 import { isRegister, registerLabel } from "@/lib/register";
+import { isSpeakMode, speakModeLabel } from "@/lib/speak-mode";
 import { categoryLabel, difficultyLabel, isDifficulty } from "@/lib/topics";
 import { appendDelta, countUserWords, MIN_USER_WORDS, type Turn } from "@/lib/transcript";
 
@@ -22,8 +23,9 @@ export const Route = createFileRoute("/_authenticated/call")({
     category: z.string().optional(),
     difficulty: z.string().optional(),
     register: z.string().optional(),
+    speakMode: z.string().optional(),
   }),
-  head: () => pageHead("Sessão de voz", "Explique o tema em inglês, em voz alta, para Sam, o aluno curioso."),
+  head: () => pageHead("Sessão de voz", "Explique o tema em voz alta para Sam, o aluno curioso."),
   component: CallPage,
 });
 
@@ -36,6 +38,7 @@ function CallPage() {
   const category = search.category ?? "free";
   const difficulty = isDifficulty(search.difficulty) ? search.difficulty : "medium";
   const register = isRegister(search.register) ? search.register : "neutral";
+  const speakMode = isSpeakMode(search.speakMode) ? search.speakMode : "english";
 
   const [turns, setTurns] = useState<Turn[]>([]);
   const turnsRef = useRef<Turn[]>([]);
@@ -101,8 +104,8 @@ function CallPage() {
 
   const getStartPayload = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
-    return { token: data.session?.access_token ?? "", topic, difficulty, register };
-  }, [topic, difficulty, register]);
+    return { token: data.session?.access_token ?? "", topic, difficulty, register, speakMode };
+  }, [topic, difficulty, register, speakMode]);
 
   const call = useLiveVoice({ onEvent, onMicrophone, getStartPayload });
   const connected = call.status === "connected";
@@ -152,6 +155,7 @@ function CallPage() {
           category,
           difficulty,
           register,
+          speakMode,
           durationSeconds: duration.current,
           audioPath: uploadedPath.current,
           transcript: turnsRef.current,
@@ -247,7 +251,7 @@ function CallPage() {
       <section className="mt-4 overflow-hidden rounded-[2rem] bg-ink text-ink-foreground shadow-soft">
         <div className="px-6 pt-8 text-center sm:px-10">
           <p className="text-sm text-ink-muted">
-            {categoryLabel(category)} · {difficultyLabel(difficulty)} · {registerLabel(register)}
+            {categoryLabel(category)} · {difficultyLabel(difficulty)} · {registerLabel(register)} · {speakModeLabel(speakMode)}
           </p>
           <h1 className="mx-auto mt-2 max-w-xl text-2xl font-semibold leading-snug sm:text-4xl">{topic}</h1>
         </div>
@@ -329,8 +333,9 @@ function CallPage() {
 
       {idle && turns.length === 0 && phase === "call" && (
         <p className="mt-5 text-center text-sm text-muted-foreground">
-          Ao iniciar, o navegador pede acesso ao microfone. Sam cumprimenta você e faz perguntas; ele não corrige seu
-          inglês durante a conversa. Se travar, fale em português: ele entende e mostra como dizer em inglês.
+          {speakMode === "portuguese"
+            ? "Ao iniciar, o navegador pede acesso ao microfone. Fale em português: Sam entende, responde em inglês e mostra como dizer a ideia."
+            : "Ao iniciar, o navegador pede acesso ao microfone. Sam cumprimenta você e faz perguntas; ele não corrige seu inglês durante a conversa. Se travar, fale em português: ele entende e mostra como dizer em inglês."}
         </p>
       )}
       {connected && userWords < MIN_USER_WORDS && (

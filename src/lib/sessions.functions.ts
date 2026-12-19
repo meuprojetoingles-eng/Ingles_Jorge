@@ -5,6 +5,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 import { generateScorecard } from "./scorecard.server";
 import { registerIds } from "./register";
+import { speakModeIds } from "./speak-mode";
 import { difficultyIds } from "./topics";
 import { countUserWords, MIN_USER_WORDS } from "./transcript";
 
@@ -13,6 +14,7 @@ const reportInput = z.object({
   category: z.string().trim().min(1).max(40),
   difficulty: z.enum(difficultyIds),
   register: z.enum(registerIds).optional(),
+  speakMode: z.enum(speakModeIds).optional(),
   durationSeconds: z.number().int().min(0).max(4000),
   audioPath: z.string().max(300).nullable(),
   transcript: z

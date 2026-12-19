@@ -40,4 +40,5 @@ use the editor.
 - Pure rules (streak, score clamp, transcript joining, minimum words) live in `src/lib/progress.ts`, `scorecard.ts`, `transcript.ts` with tests in `src/test/rules.test.ts`.
 - After changing models, rerun `bunx ai-gateway generate --model openai/gpt-live-1.1 --model openai/gpt-6-astra`. Why: generated types select each model's request contract.
 - Call levels are the single list `difficultyIds` in `src/lib/topics.ts`; the relay, the report input and the pages validate with it, and each level needs a Sam note in `difficultyNotes`. Why: a level missing in one place silently falls back to medium.
+- Call speak modes are the single list `speakModeIds` in `src/lib/speak-mode.ts`; the chat API, recognition language, report input and pages validate with it. Why: a missing mode silently falls back to English speech.
 - Shadowing (`src/components/shadowing.tsx`) records and checks the learner's repetition in the browser only; the word comparison is the pure `compareShadowing` in `src/lib/shadowing.ts`. Why: practice must be instant and free, with no upload or AI call per attempt.

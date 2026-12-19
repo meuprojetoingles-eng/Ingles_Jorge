@@ -9,6 +9,7 @@ import { gapKindLabels, scoreLabel } from "@/lib/scorecard";
 import { pageHead } from "@/lib/seo";
 import { speak } from "@/lib/speech";
 import { isRegister } from "@/lib/register";
+import { isSpeakMode, speakModeLabel } from "@/lib/speak-mode";
 import { categoryLabel, difficultyLabel, isDifficulty } from "@/lib/topics";
 
 export const Route = createFileRoute("/_authenticated/sessions/$id")({
@@ -64,6 +65,7 @@ function ScorecardPage() {
   const card = session.scorecard;
   const section = "mt-6 rounded-3xl border border-border bg-card p-6 shadow-soft sm:p-8";
   const register = card?.register && isRegister(card.register) ? card.register : "neutral";
+  const speakMode = card?.speakMode && isSpeakMode(card.speakMode) ? card.speakMode : "english";
   const clarityDelta =
     session.priorSession != null ? session.clarityScore - session.priorSession.clarityScore : null;
 
@@ -72,7 +74,7 @@ function ScorecardPage() {
       <section className="rounded-[2rem] bg-ink p-6 text-ink-foreground shadow-soft sm:p-10">
         <p className="text-sm text-ink-muted">
           Feynman Scorecard · {categoryLabel(session.category)} · {difficultyLabel(session.difficulty)} ·{" "}
-          {formatDuration(session.durationSeconds)}
+          {speakModeLabel(speakMode)} · {formatDuration(session.durationSeconds)}
         </p>
         <div className="mt-5 flex flex-col items-center gap-7 sm:flex-row">
           <ScoreRing score={session.clarityScore} />

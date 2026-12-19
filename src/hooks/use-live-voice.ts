@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isRegister, type Register } from "@/lib/register";
+import { isSpeakMode, recognitionLang, type SpeakMode } from "@/lib/speak-mode";
 import { isDifficulty, type Difficulty } from "@/lib/topics";
 import {
   ASK_SAM_TIMEOUT_MS,
@@ -259,6 +260,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
   let topic = "";
   let difficulty: Difficulty = "medium";
   let register: Register = "neutral";
+  let speakMode: SpeakMode = "english";
   let resumeTimer: ReturnType<typeof setTimeout> | null = null;
   let flagSafetyTimer: ReturnType<typeof setTimeout> | null = null;
   let resumeRecovery = false;
@@ -413,7 +415,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     }
 
     const next = new SpeechRecognitionCtor();
-    next.lang = "en-US";
+    next.lang = recognitionLang(speakMode);
     next.continuous = false;
     next.interimResults = false;
 
@@ -578,7 +580,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: history, topic, difficulty, register }),
+          body: JSON.stringify({ messages: history, topic, difficulty, register, speakMode }),
         },
         ASK_SAM_TIMEOUT_MS,
       );
@@ -653,6 +655,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
             : "";
       difficulty = isDifficulty(extra.difficulty) ? extra.difficulty : "medium";
       register = isRegister(extra.register) ? extra.register : "neutral";
+      speakMode = isSpeakMode(extra.speakMode) ? extra.speakMode : "english";
 
       if (!bindRecognition()) {
         options.onEvent({

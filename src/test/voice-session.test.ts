@@ -204,6 +204,64 @@ describe("createFreeVoice background recovery", () => {
     voice.stop();
   });
 
+  it("listens in Brazilian Portuguese when the learner chose to speak Portuguese", async () => {
+    const mic = fakeStream();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => mic.stream) },
+    });
+    vi.stubGlobal("SpeechRecognition", FakeRecognition);
+    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+    vi.stubGlobal("speechSynthesis", {
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      speak: vi.fn((utterance: SpeechSynthesisUtterance) => {
+        utterance.onend?.(new Event("end") as SpeechSynthesisEvent);
+      }),
+      getVoices: () => [],
+      speaking: false,
+      pending: false,
+      paused: false,
+    });
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class {
+        lang = "";
+        rate = 1;
+        voice = null;
+        onend: ((event: Event) => void) | null = null;
+        onerror: ((event: Event) => void) | null = null;
+        constructor(public text: string) {}
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ reply: "Tell me more." }), { status: 200 })),
+    );
+
+    const events: string[] = [];
+    const voice = createFreeVoice({
+      chatUrl: "/api/chat",
+      getStartPayload: async () => ({
+        topic: "Rain",
+        difficulty: "medium",
+        register: "neutral",
+        speakMode: "portuguese",
+      }),
+      onMicrophone: () => undefined,
+      onEvent: (event) => {
+        events.push(event.type);
+      },
+    });
+
+    await voice.start();
+    await vi.waitFor(() => {
+      expect(events).toContain("app.connected");
+    });
+    expect(FakeRecognition.instances[0]?.lang).toBe("pt-BR");
+    voice.stop();
+  });
+
   it("warns when the microphone track ends while the call is on screen", async () => {
     const { voice, mic, events } = await startCall();
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
