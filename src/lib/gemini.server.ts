@@ -1,10 +1,12 @@
-const DEFAULT_MODEL = "gemini-2.0-flash-lite";
+/** Default for voice chat — 2.0 flash family was retired for new keys in 2026. */
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 
-/** Tried in order when the configured model is missing or blocked for the API key. */
+/** Tried when GEMINI_MODEL / default is missing, retired, or blocked for this API key. */
 export const GEMINI_MODEL_FALLBACKS = [
-  "gemini-2.0-flash-lite",
-  "gemini-1.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-2.5-flash",
 ] as const;
 
 export type GeminiContent = {
@@ -56,7 +58,7 @@ export function formatGeminiApiError(status: number, body: string): string {
   ) {
     return (
       "Modelo Gemini indisponível ou não encontrado. Na Vercel, defina GEMINI_MODEL " +
-      `(por exemplo gemini-2.0-flash-lite ou gemini-1.5-flash-lite) e faça redeploy. Detalhe: ${detail}`
+      `(por exemplo gemini-2.5-flash-lite ou gemini-3.5-flash-lite) e faça redeploy. Detalhe: ${detail}`
     );
   }
   if (status === 401 || status === 403 || lower.includes("api key") || lower.includes("permission")) {
@@ -147,14 +149,23 @@ export async function geminiGenerateContent(options: GenerateOptions): Promise<{
     payload.system_instruction = { parts: [{ text: options.systemInstruction }] };
   }
 
-  let lastError: unknown;
+  const failures: string[] = [];
   for (const model of models) {
     try {
-      return await callGemini(model, apiKey, payload);
+      const result = await callGemini(model, apiKey, payload);
+      if (model !== configured) {
+        console.warn(`Gemini: usando ${model} (configurado: ${configured})`);
+      }
+      return result;
     } catch (error) {
-      lastError = error;
+      const detail = error instanceof Error ? error.message : "erro desconhecido";
+      failures.push(`${model}: ${detail.split("\n")[0]}`);
       if (!isModelUnavailableError(error)) throw error;
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("Gemini model unavailable");
+  throw new GeminiApiError(
+    `Nenhum modelo Gemini funcionou com esta chave. Tentados: ${models.join(", ")}. ` +
+      `Defina GEMINI_MODEL (ex.: gemini-2.5-flash-lite) na Vercel. Últimos erros: ${failures.join(" | ")}`,
+    502,
+  );
 }
