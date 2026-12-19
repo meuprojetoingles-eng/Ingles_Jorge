@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
+import { GeminiApiError } from "./gemini.server";
 import { generateScorecard } from "./scorecard.server";
 import { registerIds } from "./register";
 import { speakModeIds } from "./speak-mode";
@@ -22,7 +23,11 @@ const reportInput = z.object({
     .max(600),
 });
 
-export type ReportResult = { id: string } | { error: "too_short" | "failed" };
+export type ReportResult =
+  | { id: string }
+  | { error: "too_short" }
+  | { error: "scorecard"; detail?: string }
+  | { error: "save" };
 
 /** Scores a finished call and saves the session, its report and the suggested expressions. */
 export const createSessionReport = createServerFn({ method: "POST" })
@@ -37,7 +42,8 @@ export const createSessionReport = createServerFn({ method: "POST" })
       scorecard = await generateScorecard(data);
     } catch (error) {
       console.error("Scorecard generation failed", error);
-      return { error: "failed" };
+      const detail = error instanceof GeminiApiError ? error.message : undefined;
+      return { error: "scorecard", detail };
     }
 
     const { data: session, error } = await context.supabase
@@ -56,7 +62,7 @@ export const createSessionReport = createServerFn({ method: "POST" })
       .single();
     if (error || !session) {
       console.error("Saving the session failed", error);
-      return { error: "failed" };
+      return { error: "save" };
     }
 
     if (scorecard.vault.length) {

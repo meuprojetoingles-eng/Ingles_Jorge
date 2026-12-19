@@ -178,12 +178,18 @@ function CallPage() {
                 ? " Se estiver falando em português, volte em Tópicos e escolha Falo em português."
                 : " No Chrome, confira se o microfone do site está liberado."
             }`
-          : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
+          : result.error === "scorecard"
+            ? `Não foi possível gerar o relatório com a IA.${result.detail ? ` ${result.detail}` : ""} Sua conversa continua aqui: tente Finish & See Feedback de novo em alguns segundos.`
+            : result.error === "save"
+              ? "Não foi possível salvar a sessão agora. Sua conversa continua aqui: tente Finish & See Feedback de novo."
+              : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
       );
     },
     onError: () => {
       setPhase("call");
-      setProblem("Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.");
+      setProblem(
+        "A conexão com o servidor caiu antes do relatório. Sua conversa continua aqui: tente Finish & See Feedback de novo.",
+      );
     },
   });
 
