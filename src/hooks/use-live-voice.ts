@@ -11,10 +11,15 @@ import {
   MIC_ENDED_MESSAGE,
   MIC_RECONNECT_FAILED_MESSAGE,
   microphoneNeedsRestart,
+  LISTEN_AFTER_SAM_MS,
+  mergeUtteranceBuffer,
+  RECOGNITION_RESTART_MS,
   RESUME_DEBOUNCE_MS,
   shouldHoldWakeLock,
   shouldResumeVoiceCall,
   speechLooksIdle,
+  takeFinalRecognitionSegments,
+  USER_UTTERANCE_PAUSE_MS,
 } from "@/lib/voice-session";
 
 export type LiveEvent = {
@@ -264,7 +269,21 @@ export function createFreeVoice(options: FreeVoiceOptions) {
   let resumeTimer: ReturnType<typeof setTimeout> | null = null;
   let flagSafetyTimer: ReturnType<typeof setTimeout> | null = null;
   let resumeRecovery = false;
+  let utteranceParts: string[] = [];
+  let utteranceFlushTimer: ReturnType<typeof setTimeout> | null = null;
   const history: Message[] = [];
+
+  function clearUtteranceFlushTimer() {
+    if (utteranceFlushTimer) {
+      clearTimeout(utteranceFlushTimer);
+      utteranceFlushTimer = null;
+    }
+  }
+
+  function resetUtteranceBuffer() {
+    clearUtteranceFlushTimer();
+    utteranceParts = [];
+  }
 
   function clearTimers() {
     if (resumeTimer) {
@@ -274,6 +293,51 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     if (flagSafetyTimer) {
       clearTimeout(flagSafetyTimer);
       flagSafetyTimer = null;
+    }
+    resetUtteranceBuffer();
+  }
+
+  function scheduleListening(delayMs = RECOGNITION_RESTART_MS) {
+    setTimeout(startListening, delayMs);
+  }
+
+  function scheduleUtteranceFlush() {
+    if (state !== "active" || muted || speaking || busy) return;
+    clearUtteranceFlushTimer();
+    utteranceFlushTimer = setTimeout(() => {
+      utteranceFlushTimer = null;
+      if (state !== "active" || muted || speaking || busy) {
+        if (utteranceParts.length) scheduleUtteranceFlush();
+        return;
+      }
+      const text = mergeUtteranceBuffer(utteranceParts);
+      if (!text) return;
+      utteranceParts = [];
+      try {
+        recognition?.stop();
+      } catch {
+        // ignore
+      }
+      void askSam(text);
+    }, USER_UTTERANCE_PAUSE_MS);
+  }
+
+  function handleRecognitionResult(event: any) {
+    const rawResults = event?.results;
+    if (!rawResults?.length) return;
+    const segments = [];
+    for (let index = 0; index < rawResults.length; index++) {
+      const result = rawResults[index];
+      segments.push({
+        isFinal: Boolean(result?.isFinal),
+        transcript: String(result?.[0]?.transcript ?? ""),
+      });
+    }
+    const resultIndex = typeof event?.resultIndex === "number" ? event.resultIndex : 0;
+    const { finals } = takeFinalRecognitionSegments(segments, resultIndex);
+    if (finals.length) utteranceParts.push(...finals);
+    if (finals.length || segments.slice(resultIndex).some((segment) => !segment.isFinal && segment.transcript.trim())) {
+      scheduleUtteranceFlush();
     }
   }
 
@@ -408,6 +472,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     if (!SpeechRecognitionCtor) return false;
 
     const generation = ++recognitionGeneration;
+    resetUtteranceBuffer();
     try {
       recognition?.abort();
     } catch {
@@ -416,15 +481,12 @@ export function createFreeVoice(options: FreeVoiceOptions) {
 
     const next = new SpeechRecognitionCtor();
     next.lang = recognitionLang(speakMode);
-    next.continuous = false;
-    next.interimResults = false;
+    next.continuous = true;
+    next.interimResults = true;
 
     next.onresult = (event: any) => {
       if (generation !== recognitionGeneration) return;
-      const transcript = event?.results?.[0]?.[0]?.transcript?.trim();
-      if (transcript) {
-        void askSam(transcript);
-      }
+      handleRecognitionResult(event);
     };
 
     next.onerror = (event: any) => {
@@ -442,7 +504,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     next.onend = () => {
       if (generation !== recognitionGeneration) return;
       if (state === "active" && !muted && !speaking && !busy) {
-        setTimeout(startListening, 250);
+        scheduleListening();
       }
     };
 
@@ -538,6 +600,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     return new Promise((resolve) => {
       if (state !== "active" || !window.speechSynthesis) return resolve();
       speaking = true;
+      resetUtteranceBuffer();
       try {
         recognition?.stop();
       } catch {
@@ -568,6 +631,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     if (state !== "active" || busy) return;
     busy = true;
     askInFlight = true;
+    resetUtteranceBuffer();
 
     if (userText) {
       history.push({ role: "user", text: userText });
@@ -616,7 +680,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
       askInFlight = false;
       busy = false;
       if (state === "active" && !muted) {
-        startListening();
+        scheduleListening(LISTEN_AFTER_SAM_MS);
       }
     }
   }

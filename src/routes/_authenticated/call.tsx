@@ -343,6 +343,17 @@ function CallPage() {
           Fale pelo menos algumas frases para o relatório ter o que analisar.
         </p>
       )}
+      {connected && speakMode === "english" && (
+        <p className="mt-3 text-center text-sm text-muted-foreground">
+          Fale em inglês até o fim da ideia e pause um instante antes que o Sam responda. Se preferir explicar em português, volte em
+          Tópicos e escolha <strong>Falo em português</strong>.
+        </p>
+      )}
+      {connected && speakMode === "portuguese" && (
+        <p className="mt-3 text-center text-sm text-muted-foreground">
+          Explique em português com calma e deixe uma pausa curta no fim; o Sam só responde depois desse silêncio.
+        </p>
+      )}
 
       {showCaptions && (
         <section aria-label="Transcrição" className="mt-6 rounded-3xl border border-border bg-card p-5 shadow-soft sm:p-7">

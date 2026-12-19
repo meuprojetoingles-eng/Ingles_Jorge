@@ -6,13 +6,36 @@ import {
   ASK_SAM_TIMEOUT_MS,
   canUseWakeLock,
   fetchWithTimeout,
+  mergeUtteranceBuffer,
   microphoneNeedsRestart,
+  takeFinalRecognitionSegments,
   shouldHoldWakeLock,
   shouldResumeVoiceCall,
   speechLooksIdle,
 } from "@/lib/voice-session";
 
 describe("voice session rules", () => {
+  it("merges finalized speech segments once and ignores interim noise until flush", () => {
+    const first = takeFinalRecognitionSegments(
+      [
+        { isFinal: true, transcript: "First I" },
+        { isFinal: false, transcript: "wake up" },
+      ],
+      0,
+    );
+    expect(first.finals).toEqual(["First I"]);
+    expect(first.hasInterim).toBe(true);
+
+    const second = takeFinalRecognitionSegments(
+      [
+        { isFinal: true, transcript: "First I" },
+        { isFinal: true, transcript: "wake up early" },
+      ],
+      1,
+    );
+    expect(second.finals).toEqual(["wake up early"]);
+    expect(mergeUtteranceBuffer(["First I", "wake up early"])).toBe("First I wake up early");
+  });
   it("treats a missing or ended microphone as needing a restart", () => {
     expect(microphoneNeedsRestart(null)).toBe(true);
     expect(microphoneNeedsRestart({ getAudioTracks: () => [] })).toBe(true);

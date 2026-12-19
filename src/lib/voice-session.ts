@@ -3,6 +3,11 @@
 export const ASK_SAM_TIMEOUT_MS = 45_000;
 export const FLAG_SAFETY_TIMEOUT_MS = 8_000;
 export const RESUME_DEBOUNCE_MS = 80;
+/** Wait for a natural pause before sending the learner's turn to Sam. */
+export const USER_UTTERANCE_PAUSE_MS = 1_800;
+/** Let Sam finish speaking before opening the mic again. */
+export const LISTEN_AFTER_SAM_MS = 550;
+export const RECOGNITION_RESTART_MS = 400;
 
 export const ASK_SAM_TIMEOUT_MESSAGE = "A resposta de Sam demorou demais. Tente falar de novo.";
 export const MIC_ENDED_MESSAGE =
@@ -50,6 +55,29 @@ export function speechLooksIdle(
 ): boolean {
   if (!synth) return true;
   return !synth.speaking && !synth.pending;
+}
+
+export type RecognitionSegment = { isFinal: boolean; transcript: string };
+
+/** Only consume new Web Speech segments so we do not double-count earlier finals. */
+export function takeFinalRecognitionSegments(
+  results: RecognitionSegment[],
+  resultIndex: number,
+): { finals: string[]; hasInterim: boolean } {
+  const finals: string[] = [];
+  let hasInterim = false;
+  for (let index = resultIndex; index < results.length; index++) {
+    const item = results[index];
+    const transcript = item?.transcript.trim();
+    if (!transcript) continue;
+    if (item.isFinal) finals.push(transcript);
+    else hasInterim = true;
+  }
+  return { finals, hasInterim };
+}
+
+export function mergeUtteranceBuffer(parts: string[]): string {
+  return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
 export async function fetchWithTimeout(
