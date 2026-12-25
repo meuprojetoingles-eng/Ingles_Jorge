@@ -4,22 +4,21 @@ import { isRegister, type Register } from "@/lib/register";
 import { isSpeakMode, recognitionLang, type SpeakMode } from "@/lib/speak-mode";
 import { isDifficulty, type Difficulty } from "@/lib/topics";
 import {
-  ASK_SAM_TIMEOUT_MS,
   canUseWakeLock,
-  fetchWithTimeout,
   FLAG_SAFETY_TIMEOUT_MS,
   MIC_ENDED_MESSAGE,
   MIC_RECONNECT_FAILED_MESSAGE,
   microphoneNeedsRestart,
-  LISTEN_AFTER_SAM_MS,
   latestInterimTranscript,
   mergeUtteranceBuffer,
   RECOGNITION_RESTART_MS,
   RESUME_DEBOUNCE_MS,
+  shouldCommitTranscriptSegment,
   shouldHoldWakeLock,
   shouldResumeVoiceCall,
   speechLooksIdle,
-  shouldSendUtteranceToSam,
+  ENGLISH_TTS_ISSUE_MESSAGE,
+  speakEnglishInBrowser,
   takeFinalRecognitionSegments,
   USER_UTTERANCE_PAUSE_MS,
 } from "@/lib/voice-session";
@@ -55,8 +54,6 @@ const initialState: LiveState = {
   microphoneLost: false,
 };
 
-type Message = { role: "user" | "assistant"; text: string };
-
 type SpeechRecognitionInstance = {
   lang: string;
   continuous: boolean;
@@ -78,16 +75,6 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionInstance) | nul
   if (typeof window === "undefined") return null;
   const w = window as unknown as Record<string, any>;
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-}
-
-function pickEnglishVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis?.getVoices?.() ?? [];
-  return (
-    voices.find((v) => v.lang === "en-US" && /Google|Samantha|Microsoft Aria|Natural/i.test(v.name)) ||
-    voices.find((v) => v.lang === "en-US") ||
-    voices.find((v) => v.lang.startsWith("en")) ||
-    null
-  );
 }
 
 async function requestScreenWakeLock(): Promise<WakeLockSentinelLike | null> {
@@ -113,7 +100,7 @@ export function useLiveVoice(
   } = {},
 ) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const controller = useRef<ReturnType<typeof createFreeVoice> | null>(null);
+  const controller = useRef<ReturnType<typeof createMonologueVoice> | null>(null);
   const mounted = useRef(false);
   const latest = useRef(options);
   const wakeLock = useRef<WakeLockSentinelLike | null>(null);
@@ -178,8 +165,7 @@ export function useLiveVoice(
   const start = useCallback(() => {
     if (!mounted.current || controller.current) return;
 
-    const voice = createFreeVoice({
-      chatUrl: "/api/chat",
+    const voice = createMonologueVoice({
       getStartPayload: async () => (await latest.current.getStartPayload?.()) ?? {},
       onMicrophone: (stream) => latest.current.onMicrophone?.(stream),
       onEvent(event) {
@@ -244,22 +230,23 @@ export function useLiveVoice(
     void controller.current?.reconnectMicrophone();
   }, []);
 
-  return { ...call, audioRef, start, stop, setMuted, resumePlayback, reconnectMicrophone };
+  const speakEnglish = useCallback((text: string) => {
+    return controller.current?.speakEnglish(text) ?? Promise.resolve();
+  }, []);
+
+  return { ...call, audioRef, start, stop, setMuted, resumePlayback, reconnectMicrophone, speakEnglish };
 }
 
-type FreeVoiceOptions = {
-  chatUrl: string;
+type MonologueVoiceOptions = {
   onEvent: (event: LiveEvent) => void;
   getStartPayload: () => Promise<Record<string, unknown>>;
   onMicrophone: (stream: MediaStream) => void;
 };
 
-export function createFreeVoice(options: FreeVoiceOptions) {
+export function createMonologueVoice(options: MonologueVoiceOptions) {
   let state: "idle" | "starting" | "active" | "stopping" | "closed" = "idle";
   let muted = false;
   let speaking = false;
-  let busy = false;
-  let askInFlight = false;
   let startedAt = 0;
   let microphone: MediaStream | undefined;
   let recognition: SpeechRecognitionInstance | null = null;
@@ -274,7 +261,6 @@ export function createFreeVoice(options: FreeVoiceOptions) {
   let utteranceParts: string[] = [];
   let lastInterimTranscript = "";
   let utteranceFlushTimer: ReturnType<typeof setTimeout> | null = null;
-  const history: Message[] = [];
 
   function clearUtteranceFlushTimer() {
     if (utteranceFlushTimer) {
@@ -305,12 +291,28 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     setTimeout(startListening, delayMs);
   }
 
+  function commitTranscriptSegment(text: string) {
+    const normalized = text.trim();
+    if (!normalized || !shouldCommitTranscriptSegment(normalized, speakMode)) return;
+    options.onEvent({ type: "conversation.item.completed", role: "user", transcript: normalized });
+  }
+
+  function flushPendingTranscript() {
+    if (!mergeUtteranceBuffer(utteranceParts) && lastInterimTranscript.trim()) {
+      utteranceParts.push(lastInterimTranscript.trim());
+      lastInterimTranscript = "";
+    }
+    const text = mergeUtteranceBuffer(utteranceParts);
+    if (text) commitTranscriptSegment(text);
+    resetUtteranceBuffer();
+  }
+
   function scheduleUtteranceFlush() {
-    if (state !== "active" || muted || speaking || busy) return;
+    if (state !== "active" || muted || speaking) return;
     clearUtteranceFlushTimer();
     utteranceFlushTimer = setTimeout(() => {
       utteranceFlushTimer = null;
-      if (state !== "active" || muted || speaking || busy) {
+      if (state !== "active" || muted || speaking) {
         if (utteranceParts.length) scheduleUtteranceFlush();
         return;
       }
@@ -319,19 +321,9 @@ export function createFreeVoice(options: FreeVoiceOptions) {
         lastInterimTranscript = "";
       }
       const text = mergeUtteranceBuffer(utteranceParts);
-      if (!text) return;
-      if (!shouldSendUtteranceToSam(text, speakMode)) {
-        scheduleListening();
-        return;
-      }
       utteranceParts = [];
       lastInterimTranscript = "";
-      try {
-        recognition?.stop();
-      } catch {
-        // ignore
-      }
-      void askSam(text);
+      if (text) commitTranscriptSegment(text);
     }, USER_UTTERANCE_PAUSE_MS);
   }
 
@@ -392,6 +384,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     if (state === "stopping" || state === "closed") return;
     state = "stopping";
     options.onEvent({ type: "app.stopping" });
+    flushPendingTranscript();
     release();
   }
 
@@ -407,7 +400,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
       } catch {
         // ignore
       }
-    } else if (!speaking && !busy) {
+    } else if (!speaking) {
       startListening();
     }
     return true;
@@ -418,7 +411,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
   }
 
   function startListening() {
-    if (state !== "active" || muted || speaking || busy || !recognition) return;
+    if (state !== "active" || muted || speaking || !recognition) return;
     if (microphoneNeedsRestart(microphone)) return;
     try {
       recognition.start();
@@ -518,7 +511,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
 
     next.onend = () => {
       if (generation !== recognitionGeneration) return;
-      if (state === "active" && !muted && !speaking && !busy) {
+      if (state === "active" && !muted && !speaking) {
         scheduleListening();
       }
     };
@@ -549,11 +542,8 @@ export function createFreeVoice(options: FreeVoiceOptions) {
       } else if (speechLooksIdle(synth)) {
         speaking = false;
       }
-      if (!askInFlight && (resumeRecovery || !speaking)) {
-        busy = false;
-      }
       resumeRecovery = false;
-      if (!muted && !speaking && !busy) {
+      if (!muted && !speaking) {
         startListening();
       }
     }, FLAG_SAFETY_TIMEOUT_MS);
@@ -570,7 +560,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     if (state !== "active") return;
     bindRecognition();
     armFlagSafety();
-    if (micOk && !muted && !speaking && !busy) {
+    if (micOk && !muted && !speaking) {
       startListening();
     }
   }
@@ -607,97 +597,27 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     if (!micOk || state !== "active") return false;
     bindRecognition();
     recoverFlags();
-    if (!muted && !speaking && !busy) startListening();
+    if (!muted && !speaking) startListening();
     return true;
   }
 
-  function speak(text: string): Promise<void> {
-    return new Promise((resolve) => {
-      if (state !== "active" || !window.speechSynthesis) return resolve();
-      speaking = true;
-      resetUtteranceBuffer();
-      try {
-        recognition?.stop();
-      } catch {
-        // ignore
-      }
-      window.speechSynthesis.cancel();
-
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "en-US";
-      utterance.rate = 0.98;
-      const voice = pickEnglishVoice();
-      if (voice) utterance.voice = voice;
-
-      utterance.onend = () => {
-        speaking = false;
-        resolve();
-      };
-      utterance.onerror = () => {
-        speaking = false;
-        resolve();
-      };
-
-      window.speechSynthesis.speak(utterance);
-    });
-  }
-
-  async function askSam(userText?: string) {
-    if (state !== "active" || busy) return;
-    busy = true;
-    askInFlight = true;
+  async function speakEnglish(text: string): Promise<void> {
+    speaking = true;
     resetUtteranceBuffer();
-
-    if (userText) {
-      history.push({ role: "user", text: userText });
-      options.onEvent({ type: "conversation.item.completed", role: "user", transcript: userText });
-    }
-
     try {
-      const response = await fetchWithTimeout(
-        options.chatUrl,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: history, topic, difficulty, register, speakMode }),
-        },
-        ASK_SAM_TIMEOUT_MS,
-      );
-
-      const raw = await response.text();
-      let data: { reply?: string; error?: string };
-      try {
-        data = JSON.parse(raw) as { reply?: string; error?: string };
-      } catch {
-        throw new Error(
-          raw.trim().slice(0, 240) || `Falha ao contactar o servidor de voz (${response.status}).`,
-        );
-      }
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to reach AI service");
-      }
-
-      const reply = data.reply?.trim();
-      if (!reply) {
-        throw new Error(data.error || "Failed to reach AI service");
-      }
-      history.push({ role: "assistant", text: reply });
-      options.onEvent({ type: "conversation.item.completed", role: "assistant", transcript: reply });
-
-      askInFlight = false;
-      await speak(reply);
-    } catch (err) {
-      options.onEvent({
-        type: "app.error",
-        error: { message: err instanceof Error ? err.message : "Voice reply failed." },
-      });
-    } finally {
-      askInFlight = false;
-      busy = false;
-      if (state === "active" && !muted) {
-        scheduleListening(LISTEN_AFTER_SAM_MS);
-      }
+      recognition?.stop();
+    } catch {
+      // ignore
     }
+    const issue = await speakEnglishInBrowser(text);
+    speaking = false;
+    if (issue) {
+      options.onEvent({
+        type: "app.tts.unavailable",
+        error: { message: ENGLISH_TTS_ISSUE_MESSAGE[issue] },
+      });
+    }
+    if (state === "active" && !muted) startListening();
   }
 
   async function start() {
@@ -748,9 +668,7 @@ export function createFreeVoice(options: FreeVoiceOptions) {
       startedAt = Date.now();
       attachLifecycle();
       options.onEvent({ type: "app.connected" });
-
-      // Primeira fala do Sam
-      void askSam();
+      startListening();
     } catch (error) {
       options.onEvent({
         type: "app.error",
@@ -760,5 +678,8 @@ export function createFreeVoice(options: FreeVoiceOptions) {
     }
   }
 
-  return { start, stop, setMuted, resumePlayback, reconnectMicrophone };
+  return { start, stop, setMuted, resumePlayback, reconnectMicrophone, speakEnglish };
 }
+
+/** @deprecated Use createMonologueVoice */
+export const createFreeVoice = createMonologueVoice;

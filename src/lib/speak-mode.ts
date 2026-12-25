@@ -1,10 +1,10 @@
-/** Which language the learner speaks on the call. Sam always answers in English. */
+/** Which language the learner speaks while recording the monologue. */
 export const speakModeIds = ["english", "portuguese"] as const;
 export type SpeakMode = (typeof speakModeIds)[number];
 
 export const speakModes: Array<{ id: SpeakMode; label: string; hint: string }> = [
-  { id: "english", label: "Falo em inglês", hint: "Você explica em inglês; Sam responde em inglês" },
-  { id: "portuguese", label: "Falo em português", hint: "Você explica em português; Sam responde em inglês" },
+  { id: "english", label: "Falo em inglês", hint: "Você explica em inglês; ao concluir, recebe a versão nativa em texto e voz" },
+  { id: "portuguese", label: "Falo em português", hint: "Você explica em português; ao concluir, recebe o inglês natural em texto e voz" },
 ];
 
 export function isSpeakMode(value: unknown): value is SpeakMode {

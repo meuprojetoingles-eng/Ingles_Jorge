@@ -11,11 +11,13 @@ import { useLiveVoice, type LiveEvent } from "@/hooks/use-live-voice";
 import { supabase } from "@/integrations/supabase/client";
 import { formatDuration } from "@/lib/queries";
 import { pageHead } from "@/lib/seo";
+import { correctMonologue } from "@/lib/correct.functions";
 import { createSessionReport } from "@/lib/sessions.functions";
+import { ENGLISH_TTS_ISSUE_MESSAGE, speakEnglishInBrowser } from "@/lib/voice-session";
 import { isRegister, registerLabel } from "@/lib/register";
 import { isSpeakMode, recognitionListeningHint, speakModeLabel } from "@/lib/speak-mode";
 import { categoryLabel, difficultyLabel, isDifficulty } from "@/lib/topics";
-import { appendDelta, countUserWords, MIN_USER_WORDS, type Turn } from "@/lib/transcript";
+import { appendDelta, countUserWords, joinUserTranscript, MIN_USER_WORDS, type Turn } from "@/lib/transcript";
 
 export const Route = createFileRoute("/_authenticated/call")({
   validateSearch: z.object({
@@ -25,7 +27,7 @@ export const Route = createFileRoute("/_authenticated/call")({
     register: z.string().optional(),
     speakMode: z.string().optional(),
   }),
-  head: () => pageHead("Sessão de voz", "Explique o tema em voz alta para Sam, o aluno curioso."),
+  head: () => pageHead("Sessão de voz", "Explique o tema em voz alta; receba transcrição e inglês nativo com áudio."),
   component: CallPage,
 });
 
@@ -46,8 +48,11 @@ function CallPage() {
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
   const [speaker, setSpeaker] = useState<"ai" | "user" | "none">("none");
   const [elapsed, setElapsed] = useState(0);
-  const [phase, setPhase] = useState<"call" | "analyzing">("call");
+  const [phase, setPhase] = useState<"call" | "correcting" | "analyzing">("call");
   const [problem, setProblem] = useState<string | null>(null);
+  const [correctedNative, setCorrectedNative] = useState<string | null>(null);
+  const [correctedWhy, setCorrectedWhy] = useState<string | null>(null);
+  const [ttsWarning, setTtsWarning] = useState<string | null>(null);
   const startedAt = useRef<number | null>(null);
   const duration = useRef(0);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -59,18 +64,13 @@ function CallPage() {
     if (event.type === "conversation.item.completed") {
       const role = event.role;
       const transcript = event.transcript;
-      if ((role === "user" || role === "assistant") && typeof transcript === "string" && transcript.trim()) {
-        turnsRef.current = [...turnsRef.current, { role, text: transcript.trim() }];
+      if (role === "user" && typeof transcript === "string" && transcript.trim()) {
+        turnsRef.current = [...turnsRef.current, { role: "user", text: transcript.trim() }];
         setTurns(turnsRef.current);
       }
       return;
     }
-    const role =
-      event.type === "session.input_transcript.delta"
-        ? "user"
-        : event.type === "session.output_transcript.delta"
-          ? "assistant"
-          : null;
+    const role = event.type === "session.input_transcript.delta" ? "user" : null;
     if (!role || typeof event["delta"] !== "string") return;
     turnsRef.current = appendDelta(turnsRef.current, role, event["delta"]);
     setTurns(turnsRef.current);
@@ -130,6 +130,7 @@ function CallPage() {
   );
 
   const report = useServerFn(createSessionReport);
+  const correct = useServerFn(correctMonologue);
   const analyze = useMutation({
     mutationFn: async () => {
       const mediaRecorder = recorder.current;
@@ -149,7 +150,19 @@ function CallPage() {
           if (!error) uploadedPath.current = path;
         }
       }
-      return report({
+
+      const spokenText = joinUserTranscript(turnsRef.current);
+      const correction = await correct({
+        data: { topic, difficulty, register, speakMode, transcript: spokenText },
+      });
+      if ("error" in correction) {
+        return { kind: "correct" as const, correction };
+      }
+      setPhase("analyzing");
+      setCorrectedNative(correction.native);
+      setCorrectedWhy(correction.why || null);
+      const ttsIssue = await speakEnglishInBrowser(correction.native);
+      const reportResult = await report({
         data: {
           topic,
           category,
@@ -161,28 +174,41 @@ function CallPage() {
           transcript: turnsRef.current,
         },
       });
+      return { kind: "report" as const, correction, ttsIssue, reportResult };
     },
     onSuccess: async (result) => {
-      if ("id" in result) {
+      if (!result) return;
+      if (result.kind === "correct") {
+        setPhase("call");
+        setProblem(
+          result.correction.error === "correct"
+            ? `Não foi possível gerar o inglês nativo.${result.correction.detail ? ` ${result.correction.detail}` : ""} Tente Concluir de novo em alguns segundos.`
+            : "Não foi possível gerar o inglês nativo. Tente de novo.",
+        );
+        return;
+      }
+      if (result.ttsIssue) setTtsWarning(ENGLISH_TTS_ISSUE_MESSAGE[result.ttsIssue]);
+      const reportPayload = result.reportResult;
+      if ("id" in reportPayload) {
         await queryClient.invalidateQueries({ queryKey: ["sessions"] });
         await queryClient.invalidateQueries({ queryKey: ["vault"] });
-        void navigate({ to: "/sessions/$id", params: { id: result.id } });
+        void navigate({ to: "/sessions/$id", params: { id: reportPayload.id } });
         return;
       }
       setPhase("call");
       const spoken = countUserWords(turnsRef.current);
       setProblem(
-        result.error === "too_short"
-          ? `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Abra Transcrição para ver se o microfone está captando sua voz; fale frases inteiras, pause 2 segundos e tente Finish de novo.${
+        reportPayload.error === "too_short"
+          ? `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Abra Transcrição para ver se o microfone está captando sua voz; fale frases inteiras e tente Concluir de novo.${
               speakMode === "english"
                 ? " Se estiver falando em português, volte em Tópicos e escolha Falo em português."
                 : " No Chrome, confira se o microfone do site está liberado."
             }`
-          : result.error === "scorecard"
-            ? `Não foi possível gerar o relatório com a IA.${result.detail ? ` ${result.detail}` : ""} Sua conversa continua aqui: tente Finish & See Feedback de novo em alguns segundos.`
-            : result.error === "save"
-              ? "Não foi possível salvar a sessão agora. Sua conversa continua aqui: tente Finish & See Feedback de novo."
-              : "Não foi possível gerar o relatório agora. Sua conversa continua aqui: tente de novo.",
+          : reportPayload.error === "scorecard"
+            ? `Não foi possível gerar o relatório com a IA.${reportPayload.detail ? ` ${reportPayload.detail}` : ""} Sua transcrição e o inglês corrigido continuam aqui: tente Concluir de novo em alguns segundos.`
+            : reportPayload.error === "save"
+              ? "Não foi possível salvar a sessão agora. Sua transcrição continua aqui: tente Concluir de novo."
+              : "Não foi possível gerar o relatório agora. Tente de novo.",
       );
     },
     onError: () => {
@@ -195,6 +221,9 @@ function CallPage() {
 
   function start() {
     setProblem(null);
+    setCorrectedNative(null);
+    setCorrectedWhy(null);
+    setTtsWarning(null);
     turnsRef.current = [];
     setTurns([]);
     setElapsed(0);
@@ -207,10 +236,24 @@ function CallPage() {
 
   function finish() {
     if (startedAt.current) duration.current = Math.round((Date.now() - startedAt.current) / 1000);
+    const spoken = countUserWords(turnsRef.current);
     call.stop();
+    if (spoken < MIN_USER_WORDS) {
+      setProblem(
+        `Você falou ${spoken} palavra${spoken === 1 ? "" : "s"} na transcrição (mínimo ${MIN_USER_WORDS}). Abra Transcrição, fale frases inteiras com pausas curtas e tente Concluir de novo.`,
+      );
+      return;
+    }
     setProblem(null);
-    setPhase("analyzing");
+    setTtsWarning(null);
+    setPhase("correcting");
     analyze.mutate();
+  }
+
+  async function replayCorrected() {
+    if (!correctedNative) return;
+    const issue = await speakEnglishInBrowser(correctedNative);
+    if (issue) setTtsWarning(ENGLISH_TTS_ISSUE_MESSAGE[issue]);
   }
 
   function toggleMute() {
@@ -234,23 +277,25 @@ function CallPage() {
   const userWords = countUserWords(turns);
   const canFinish = turns.length > 0 && (connected || idle) && phase === "call";
   const statusText =
-    phase === "analyzing"
-      ? "Analisando sua explicação…"
-      : call.status === "connecting"
-        ? "Conectando com Sam…"
-        : call.status === "stopping"
-          ? "Encerrando a chamada…"
-          : connected
-            ? call.microphoneLost
-              ? "Microfone interrompido"
-              : call.muted
-                ? "Microfone silenciado"
-                : speaker === "ai"
-                  ? "Sam está falando"
+    phase === "correcting"
+      ? "Gerando inglês nativo e áudio…"
+      : phase === "analyzing"
+        ? "Analisando sua explicação…"
+        : call.status === "connecting"
+          ? "Preparando microfone…"
+          : call.status === "stopping"
+            ? "Encerrando gravação…"
+            : connected
+              ? call.microphoneLost
+                ? "Microfone interrompido"
+                : call.muted
+                  ? "Microfone silenciado"
                   : speaker === "user"
-                    ? "Sam está ouvindo você"
-                    : "Sua vez — explique com calma"
-            : "Pronto quando você estiver";
+                    ? "Captando sua fala…"
+                    : "Grave sua explicação até concluir"
+              : correctedNative
+                ? "Sessão encerrada — ouça a versão nativa abaixo"
+                : "Pronto quando você estiver";
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-10">
@@ -270,7 +315,7 @@ function CallPage() {
         <div className="grid place-items-center px-6 py-4">
           <AudioOrb micStream={micStream} audioRef={call.audioRef} live={connected} onSpeakerChange={setSpeaker} />
           <p role="status" className="-mt-2 flex items-center gap-2 font-display text-xl">
-            {(phase === "analyzing" || call.status === "connecting") && <Loader2 className="size-5 animate-spin" />}
+            {(phase !== "call" || call.status === "connecting") && <Loader2 className="size-5 animate-spin" />}
             {statusText}
           </p>
           <p className="mt-1 text-sm tabular-nums text-ink-muted">{formatDuration(elapsed)}</p>
@@ -278,12 +323,13 @@ function CallPage() {
 
         <audio ref={call.audioRef} controls className="sr-only" />
 
-        {(call.error || problem || call.microphoneLost) && phase === "call" && (
+        {(call.error || problem || call.microphoneLost || ttsWarning) && phase === "call" && (
           <p role="alert" className="mx-6 mb-4 rounded-2xl bg-ink-soft px-4 py-3 text-center text-sm sm:mx-10">
             {problem ??
-              (call.microphoneLost
-                ? (call.error ?? "O microfone parou. Toque em Reconectar microfone para continuar a chamada.")
-                : "A chamada não conectou ou foi interrompida. Comece uma nova chamada para tentar de novo.")}
+              (ttsWarning ??
+                (call.microphoneLost
+                  ? (call.error ?? "O microfone parou. Toque em Reconectar microfone para continuar.")
+                  : "A sessão não iniciou ou foi interrompida. Comece de novo."))}
             {!problem && !call.microphoneLost && call.error && (
               <span className="mt-1 block text-xs text-ink-muted">Detalhe: {call.error}</span>
             )}
@@ -294,7 +340,7 @@ function CallPage() {
           {idle && phase === "call" && (
             <Button variant="hero" size="xl" onClick={start}>
               <Mic />
-              {turns.length ? "Nova chamada" : "Start Voice Session"}
+              {turns.length ? "Nova sessão" : "Iniciar gravação"}
             </Button>
           )}
           {!idle && (
@@ -309,10 +355,10 @@ function CallPage() {
                 {call.muted ? <MicOff /> : <Mic />}
                 {call.muted ? "Ativar microfone" : "Silenciar"}
               </Button>
-              {call.playbackBlocked && (
-                <Button variant="secondary" size="xl" onClick={call.resumePlayback}>
+              {correctedNative && (
+                <Button variant="secondary" size="xl" onClick={() => void replayCorrected()} disabled={phase !== "call"}>
                   <Volume2 />
-                  Ouvir Sam
+                  Ouvir inglês nativo
                 </Button>
               )}
               {call.microphoneLost && (
@@ -330,7 +376,7 @@ function CallPage() {
           {canFinish && (
             <Button variant={idle ? "secondary" : "hero"} size="xl" onClick={finish}>
               {idle ? <Sparkles /> : <PhoneOff />}
-              Finish &amp; See Feedback
+              Concluir e ver feedback
             </Button>
           )}
           {!idle && !canFinish && phase === "call" && (
@@ -345,8 +391,8 @@ function CallPage() {
       {idle && turns.length === 0 && phase === "call" && (
         <p className="mt-5 text-center text-sm text-muted-foreground">
           {speakMode === "portuguese"
-            ? "Ao iniciar, o navegador pede acesso ao microfone. Fale em português: Sam entende, responde em inglês e mostra como dizer a ideia."
-            : "Ao iniciar, o navegador pede acesso ao microfone. Sam cumprimenta você e faz perguntas; ele não corrige seu inglês durante a conversa. Se travar, fale em português: ele entende e mostra como dizer em inglês."}
+            ? "Ao iniciar, o navegador pede acesso ao microfone. Explique o tema em português sem interrupções; ao concluir, você recebe transcrição, inglês nativo e áudio."
+            : "Ao iniciar, o navegador pede acesso ao microfone. Explique o tema em inglês no seu ritmo; ao concluir, você recebe transcrição, versão nativa e áudio com a voz do navegador."}
         </p>
       )}
       {connected && userWords < MIN_USER_WORDS && (
@@ -357,35 +403,41 @@ function CallPage() {
       {connected && (
         <p className="mt-3 text-center text-sm text-muted-foreground">{recognitionListeningHint(speakMode)}</p>
       )}
-      {connected && (
-        <p className="mt-2 text-center text-sm text-muted-foreground">
-          Fale a frase inteira, pause cerca de 2 segundos e só então o Sam responde.
-        </p>
-      )}
-
-      {showCaptions && (
+      {(correctedNative || showCaptions) && (
         <section aria-label="Transcrição" className="mt-6 rounded-3xl border border-border bg-card p-5 shadow-soft sm:p-7">
-          <h2 className="text-lg font-semibold">Transcrição de apoio</h2>
-          {turns.length === 0 ? (
-            <p className="mt-2 text-sm text-muted-foreground">A conversa aparece aqui conforme vocês falam.</p>
+          {ttsWarning && (
+            <p role="status" className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground">
+              {ttsWarning}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Transcrição e correção</h2>
+            {correctedNative && (
+              <Button variant="secondary" size="sm" onClick={() => void replayCorrected()}>
+                <Volume2 className="size-4" />
+                Ouvir inglês nativo
+              </Button>
+            )}
+          </div>
+          {turns.length === 0 && !correctedNative ? (
+            <p className="mt-2 text-sm text-muted-foreground">Sua fala aparece aqui enquanto você grava.</p>
           ) : (
             <ol className="mt-4 grid gap-3">
               {turns.map((turn, index) => (
-                <li key={index} className={turn.role === "user" ? "justify-self-end" : "justify-self-start"}>
-                  <span className="mb-1 block text-xs font-medium text-muted-foreground">
-                    {turn.role === "user" ? "Você" : "Sam"}
-                  </span>
-                  <span
-                    className={
-                      turn.role === "user"
-                        ? "block max-w-prose rounded-2xl rounded-br-sm bg-primary px-4 py-2.5 text-primary-foreground"
-                        : "block max-w-prose rounded-2xl rounded-bl-sm bg-secondary px-4 py-2.5"
-                    }
-                  >
+                <li key={index} className="justify-self-end">
+                  <span className="mb-1 block text-xs font-medium text-muted-foreground">Você (transcrição)</span>
+                  <span className="block max-w-prose rounded-2xl rounded-br-sm bg-primary px-4 py-2.5 text-primary-foreground">
                     {turn.text}
                   </span>
                 </li>
               ))}
+              {correctedNative && (
+                <li className="justify-self-start">
+                  <span className="mb-1 block text-xs font-medium text-muted-foreground">Inglês nativo</span>
+                  <span className="block max-w-prose rounded-2xl rounded-bl-sm bg-secondary px-4 py-2.5">{correctedNative}</span>
+                  {correctedWhy && <p className="mt-2 text-sm text-muted-foreground">{correctedWhy}</p>}
+                </li>
+              )}
             </ol>
           )}
         </section>

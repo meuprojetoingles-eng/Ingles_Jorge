@@ -18,3 +18,14 @@ export function countUserWords(turns: Turn[]): number {
     .filter((turn) => turn.role === "user")
     .reduce((total, turn) => total + turn.text.split(/\s+/).filter(Boolean).length, 0);
 }
+
+/** Join everything the learner said into one string for correction and reports. */
+export function joinUserTranscript(turns: Turn[]): string {
+  return turns
+    .filter((turn) => turn.role === "user")
+    .map((turn) => turn.text.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}

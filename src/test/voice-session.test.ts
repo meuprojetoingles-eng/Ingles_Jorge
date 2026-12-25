@@ -180,14 +180,8 @@ describe("createFreeVoice background recovery", () => {
         constructor(public text: string) {}
       },
     );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ reply: "Tell me more." }), { status: 200 })),
-    );
-
     const events: string[] = [];
     const voice = createFreeVoice({
-      chatUrl: "/api/chat",
       getStartPayload: async () => ({ topic: "Rain", difficulty: "medium", register: "neutral" }),
       onMicrophone: () => undefined,
       onEvent: (event) => {
@@ -267,14 +261,8 @@ describe("createFreeVoice background recovery", () => {
         constructor(public text: string) {}
       },
     );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ reply: "Tell me more." }), { status: 200 })),
-    );
-
     const events: string[] = [];
     const voice = createFreeVoice({
-      chatUrl: "/api/chat",
       getStartPayload: async () => ({
         topic: "Rain",
         difficulty: "medium",

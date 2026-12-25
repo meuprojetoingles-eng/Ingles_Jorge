@@ -5,10 +5,8 @@ import type { SpeakMode } from "./speak-mode";
 export const ASK_SAM_TIMEOUT_MS = 45_000;
 export const FLAG_SAFETY_TIMEOUT_MS = 8_000;
 export const RESUME_DEBOUNCE_MS = 80;
-/** Wait for a natural pause before sending the learner's turn to Sam. */
+/** Wait for a natural pause before committing a transcript segment. */
 export const USER_UTTERANCE_PAUSE_MS = 1_800;
-/** Let Sam finish speaking before opening the mic again. */
-export const LISTEN_AFTER_SAM_MS = 900;
 export const RECOGNITION_RESTART_MS = 400;
 
 export const ASK_SAM_TIMEOUT_MESSAGE = "A resposta de Sam demorou demais. Tente falar de novo.";
@@ -108,8 +106,8 @@ const SHORT_SAM_REPLIES = new Set([
   "nao",
 ]);
 
-/** Drop one-word noise and echo fragments before they become a Sam turn. */
-export function shouldSendUtteranceToSam(text: string, speakMode: SpeakMode = "english"): boolean {
+/** Drop one-word noise and echo fragments before they enter the transcript. */
+export function shouldCommitTranscriptSegment(text: string, speakMode: SpeakMode = "english"): boolean {
   const normalized = text.trim().replace(/\s+/g, " ");
   if (!normalized) return false;
   const words = normalized.split(" ").filter(Boolean);
@@ -123,6 +121,59 @@ export function shouldSendUtteranceToSam(text: string, speakMode: SpeakMode = "e
   if (words.length === 1 && SHORT_SAM_REPLIES.has(words[0]!.toLowerCase())) return true;
   if (words.length === 2 && SHORT_SAM_REPLIES.has(words[0]!.toLowerCase())) return true;
   return false;
+}
+
+/** @deprecated Use shouldCommitTranscriptSegment */
+export const shouldSendUtteranceToSam = shouldCommitTranscriptSegment;
+
+export function pickEnglishVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined") return null;
+  const voices = window.speechSynthesis?.getVoices?.() ?? [];
+  return (
+    voices.find((v) => v.lang === "en-US" && /Google|Samantha|Microsoft Aria|Natural/i.test(v.name)) ||
+    voices.find((v) => v.lang === "en-US") ||
+    voices.find((v) => v.lang.startsWith("en")) ||
+    null
+  );
+}
+
+export type EnglishTtsIssue = "missing_api" | "no_english_voice";
+
+export function inspectEnglishTts(): EnglishTtsIssue | null {
+  if (typeof window === "undefined" || !window.speechSynthesis) return "missing_api";
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return "no_english_voice";
+  if (!pickEnglishVoice() && !voices.some((v) => v.lang.startsWith("en"))) return "no_english_voice";
+  return null;
+}
+
+export const ENGLISH_TTS_ISSUE_MESSAGE: Record<EnglishTtsIssue, string> = {
+  missing_api:
+    "Seu navegador não suporta voz sintética. Leia o texto corrigido ou use um TTS em nuvem no futuro.",
+  no_english_voice:
+    "Nenhuma voz em inglês encontrada no navegador. Leia o texto corrigido; para voz natural, será preciso TTS em nuvem.",
+};
+
+/** Play corrected English with the browser Speech Synthesis API. */
+export function speakEnglishInBrowser(text: string): Promise<EnglishTtsIssue | null> {
+  return new Promise((resolve) => {
+    const trimmed = text.trim();
+    if (!trimmed) return resolve(null);
+    const issue = inspectEnglishTts();
+    if (issue === "missing_api") return resolve(issue);
+    if (issue === "no_english_voice") {
+      // Still attempt with default voice; caller shows the warning.
+    }
+    window.speechSynthesis!.cancel();
+    const utterance = new SpeechSynthesisUtterance(trimmed);
+    utterance.lang = "en-US";
+    utterance.rate = 0.98;
+    const voice = pickEnglishVoice();
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => resolve(issue);
+    utterance.onerror = () => resolve(issue);
+    window.speechSynthesis!.speak(utterance);
+  });
 }
 
 export async function fetchWithTimeout(
